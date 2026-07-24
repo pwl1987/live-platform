@@ -1,0 +1,67 @@
+// API 封装（四状态机 + 角标 + EPG）
+import axios from 'axios';
+const http = axios.create({ baseURL: '/api', withCredentials: true, timeout: 15000 });
+http.interceptors.response.use((res) => res.data, (err) => {
+  if (err.response?.status === 401 && !err.config?.url?.includes('/me')) window.location.hash = '#/login';
+  return Promise.reject(err);
+});
+
+export const api = {
+  login: (p: string) => http.post('/login', { password: p }),
+  logout: () => http.post('/logout'),
+  me: () => http.get('/me'),
+  dashboard: () => http.get('/dashboard'),
+  health: () => http.get('/health'),
+  streams: () => http.get('/streams'),
+  auth: { get: () => http.get('/auth'), update: (d: any) => http.put('/auth', d) },
+  urls: (a: string, s: string, t?: string) => http.get('/urls', { params: { app: a, stream: s, token: t } }),
+  media: {
+    list: (t = 'all') => http.get('/media', { params: { type: t } }),
+    upload: (file: File, type?: string, onProgress?: (p: number) => void) => {
+      const fd = new FormData(); fd.append('file', file); if (type) fd.append('type', type);
+      return http.post('/media/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' }, onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0) });
+    },
+  },
+  // 房间
+  rooms: {
+    list: () => http.get('/rooms'), get: (id: string) => http.get(`/rooms/${id}`),
+    add: (d: any) => http.post('/rooms', d), update: (id: string, d: any) => http.put(`/rooms/${id}`, d), remove: (id: string) => http.delete(`/rooms/${id}`),
+    setFeature: (id: string, f: string, c: any) => http.post(`/rooms/${id}/${f}`, c),
+    ready: (id: string) => http.post(`/rooms/${id}/ready`),
+    start: (id: string) => http.post(`/rooms/${id}/start`),
+    stop: (id: string) => http.post(`/rooms/${id}/stop`),
+    reset: (id: string) => http.post(`/rooms/${id}/reset`),
+    checkSource: (url: string) => http.post('/source/check', { url }),
+  },
+  // 角标库
+  overlays: {
+    list: () => http.get('/overlays'), add: (d: any) => http.post('/overlays', d),
+    update: (id: string, d: any) => http.put(`/overlays/${id}`, d), remove: (id: string) => http.delete(`/overlays/${id}`),
+  },
+  // EPG
+  epg: {
+    get: (roomId: string) => http.get(`/epg/${roomId}`),
+    set: (roomId: string, d: any) => http.post(`/epg/${roomId}`, d),
+    current: (roomId: string) => http.get(`/epg/${roomId}/current`),
+  },
+  // 延时播出
+  delay: {
+    start: (id: string, sec: number) => http.post(`/rooms/${id}/delay/start`, { delaySec: sec }),
+    stop: (id: string) => http.post(`/rooms/${id}/delay/stop`),
+    adjust: (id: string, sec: number) => http.put(`/rooms/${id}/delay/adjust`, { delaySec: sec }),
+  },
+  // 音频处理
+  audio: {
+    start: (id: string, cfg: any) => http.post(`/rooms/${id}/audio/start`, cfg),
+    stop: (id: string) => http.post(`/rooms/${id}/audio/stop`),
+    monitorUrl: (id: string) => `/api/rooms/${id}/audio/monitor`,
+  },
+  // 紧急切播
+  switcher: {
+    start: (id: string, cfg: any) => http.post(`/rooms/${id}/switcher/start`, cfg),
+    stop: (id: string) => http.post(`/rooms/${id}/switcher/stop`),
+    cut: (id: string, target: number) => http.post(`/rooms/${id}/switcher/cut`, { target }),
+    state: (id: string) => http.get(`/rooms/${id}/switcher/state`),
+  },
+};
+export default api;

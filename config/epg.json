@@ -1,0 +1,58 @@
+[
+  {
+    "id": "room_mryjwox6",
+    "createdAt": "2026-07-24T06:20:21.415Z",
+    "programs": [
+      {
+        "id": "p1",
+        "name": "新闻",
+        "file": "/media/x.mp4",
+        "startTime": "18:00:00",
+        "endTime": "18:30:00"
+      }
+    ],
+    "loop": "daily",
+    "remark": "",
+    "updatedAt": "2026-07-24T06:20:21.414Z"
+  },
+  {
+    "id": "room_mrykat2w",
+    "createdAt": "2026-07-24T06:31:19.824Z",
+    "programs": [],
+    "loop": "daily",
+    "remark": "",
+    "updatedAt": "2026-07-24T06:31:19.823Z"
+  },
+  {
+    "id": "room_mryl0iob",
+    "createdAt": "2026-07-24T06:51:19.475Z",
+    "programs": [],
+    "loop": "daily",
+    "remark": "",
+    "updatedAt": "2026-07-24T06:51:19.475Z"
+  },
+  {
+    "id": "流名:room_mryl29ya",
+    "createdAt": "2026-07-24T06:52:41.387Z",
+    "programs": [
+      {
+        "id": "p1",
+        "name": "晚间新闻",
+        "file": "/media/news.mp4",
+        "startTime": "19:00:00",
+        "endTime": "19:30:00"
+      }
+    ],
+    "loop": "daily",
+    "remark": "",
+    "updatedAt": "2026-07-24T06:52:41.387Z"
+  },
+  {
+    "id": "room_mryg8q3i",
+    "createdAt": "2026-07-24T09:16:30.138Z",
+    "programs": [],
+    "loop": "none",
+    "remark": "",
+    "updatedAt": "2026-07-24T09:16:30.138Z"
+  }
+]

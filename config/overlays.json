@@ -1,0 +1,14 @@
+[
+  {
+    "id": "1784874021432",
+    "createdAt": "2026-07-24T06:20:21.432Z",
+    "name": "台标",
+    "type": "logo",
+    "config": {
+      "file": "/media/overlays/logo.png",
+      "position": "top-right",
+      "scale": 0.15
+    },
+    "remark": ""
+  }
+]

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "1784870500758",
+    "createdAt": "2026-07-24T05:21:40.758Z",
+    "name": "验证频道",
+    "app": "live",
+    "stream": "verify_ch",
+    "items": [
+      {
+        "path": "/media/videos/test.mp4",
+        "name": "test.mp4",
+        "type": "video"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "containerId": null
+  },
+  {
+    "id": "1784870562309",
+    "createdAt": "2026-07-24T05:22:42.309Z",
+    "name": "验证轮播",
+    "app": "live",
+    "stream": "loop_test",
+    "items": [
+      {
+        "path": "/media/videos/test1.mp4",
+        "name": "test1.mp4",
+        "type": "video"
+      },
+      {
+        "path": "/media/videos/test2.mp4",
+        "name": "test2.mp4",
+        "type": "video"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "containerId": null
+  },
+  {
+    "id": "1784870636035",
+    "createdAt": "2026-07-24T05:23:56.035Z",
+    "name": "验证轮播2",
+    "app": "live",
+    "stream": "loop2",
+    "items": [
+      {
+        "path": "/media/videos/test1.mp4",
+        "name": "test1.mp4",
+        "type": "video"
+      }
+    ],
+    "remark": "",
+    "active": true,
+    "containerId": "0c70b4981063261d9b20f5f8bb84d0fa247921c1ce23b711efc0c869207fc3f9",
+    "containerName": "lp-playlist-1784870636035",
+    "updatedAt": "2026-07-24T05:23:56.287Z"
+  },
+  {
+    "id": "1784870713347",
+    "createdAt": "2026-07-24T05:25:13.347Z",
+    "name": "验证轮播3",
+    "app": "live",
+    "stream": "loop3",
+    "items": [
+      {
+        "path": "/media/videos/test1.mp4",
+        "name": "test1.mp4",
+        "type": "video"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "containerId": null,
+    "containerName": "lp-playlist-1784870713347",
+    "updatedAt": "2026-07-24T05:25:33.873Z"
+  },
+  {
+    "id": "1784870745549",
+    "createdAt": "2026-07-24T05:25:45.549Z",
+    "name": "src",
+    "app": "live",
+    "stream": "loop3",
+    "items": [
+      {
+        "path": "/media/videos/test1.mp4",
+        "name": "t",
+        "type": "video"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "containerId": null,
+    "containerName": "lp-playlist-1784870745549",
+    "updatedAt": "2026-07-24T05:25:56.357Z"
+  }
+]

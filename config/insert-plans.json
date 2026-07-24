@@ -1,0 +1,15 @@
+[
+  {
+    "id": "1784870500877",
+    "createdAt": "2026-07-24T05:21:40.877Z",
+    "name": "验证插播",
+    "app": "live",
+    "mainStream": "main",
+    "outputStream": "out",
+    "adFile": "/media/videos/test.mp4",
+    "remark": "",
+    "active": false,
+    "containerId": null,
+    "currentSource": "main"
+  }
+]

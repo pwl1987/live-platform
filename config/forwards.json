@@ -1,0 +1,54 @@
+[
+  {
+    "id": "1784870500803",
+    "createdAt": "2026-07-24T05:21:40.803Z",
+    "name": "验证转推",
+    "app": "live",
+    "stream": "test",
+    "schema": "rtmp",
+    "targets": [
+      {
+        "url": "rtmp://x/live",
+        "name": "t1"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "proxyKeys": []
+  },
+  {
+    "id": "1784870756367",
+    "createdAt": "2026-07-24T05:25:56.367Z",
+    "name": "验证转推",
+    "app": "live",
+    "stream": "loop3",
+    "schema": "rtmp",
+    "targets": [
+      {
+        "url": "rtmp://127.0.0.1:1935/live/fwd_target",
+        "name": "本地回环"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "proxyKeys": []
+  },
+  {
+    "id": "1784870843674",
+    "createdAt": "2026-07-24T05:27:23.674Z",
+    "name": "验证转推",
+    "app": "live",
+    "stream": "fwdsrc",
+    "schema": "rtmp",
+    "targets": [
+      {
+        "url": "rtmp://127.0.0.1:1935/live/fwd_target",
+        "name": "本地回环"
+      }
+    ],
+    "remark": "",
+    "active": false,
+    "proxyKeys": [],
+    "updatedAt": "2026-07-24T05:27:27.785Z"
+  }
+]

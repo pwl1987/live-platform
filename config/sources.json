@@ -1,0 +1,30 @@
+[
+  {
+    "id": "1784867864171",
+    "createdAt": "2026-07-24T04:37:44.171Z",
+    "name": "测试源",
+    "type": "rtmp",
+    "url": "rtmp://test/live/x",
+    "app": "live",
+    "stream": "src_mryg8q5n",
+    "rtpType": 0,
+    "remark": "",
+    "active": false,
+    "proxyKey": null,
+    "method": null
+  },
+  {
+    "id": "1784870488400",
+    "createdAt": "2026-07-24T05:21:28.400Z",
+    "name": "验",
+    "type": "rtmp",
+    "url": "rtmp://t/live/x",
+    "app": "live",
+    "stream": "src_mryhsz0w",
+    "rtpType": 0,
+    "remark": "",
+    "active": false,
+    "proxyKey": null,
+    "method": null
+  }
+]

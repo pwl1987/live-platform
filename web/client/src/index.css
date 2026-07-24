@@ -1,0 +1,196 @@
+/* ===== 直播中台 · 浅色清爽主题 ===== */
+
+:root {
+  --lp-bg: #f0f2f5;
+  --lp-bg-soft: #f8fafc;
+  --lp-card-bg: #ffffff;
+  --lp-card-border: #e8ecf1;
+  --lp-sider-bg: #ffffff;
+  --lp-text: #1e293b;
+  --lp-text-dim: #94a3b8;
+  --lp-text-secondary: #64748b;
+  --lp-primary: #3b82f6;
+  --lp-primary-light: #eff6ff;
+  --lp-primary-glow: rgba(59, 130, 246, 0.15);
+  --lp-accent: #8b5cf6;
+  --lp-success: #10b981;
+  --lp-warning: #f59e0b;
+  --lp-danger: #ef4444;
+  --lp-radius: 12px;
+  --lp-radius-sm: 8px;
+  --lp-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --lp-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: var(--lp-bg);
+  color: var(--lp-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ===== 滚动条 ===== */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--lp-primary); }
+
+/* ===== 页面过渡 ===== */
+.lp-page-enter { animation: lpFadeIn 0.25s ease-out; }
+@keyframes lpFadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===== 卡片 ===== */
+.lp-content-card {
+  background: var(--lp-card-bg) !important;
+  border: 1px solid var(--lp-card-border) !important;
+  border-radius: var(--lp-radius) !important;
+  box-shadow: var(--lp-shadow);
+}
+.lp-content-card .ant-card-head {
+  border-bottom: 1px solid var(--lp-card-border) !important;
+  min-height: 44px !important;
+  padding: 0 16px !important;
+}
+.lp-content-card .ant-card-head-title { font-size: 14px !important; font-weight: 600 !important; }
+
+/* ===== 卡片悬浮 ===== */
+.lp-card-hover {
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+.lp-card-hover:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--lp-shadow-hover) !important;
+  border-color: var(--lp-primary-glow) !important;
+}
+
+/* ===== 统计卡片 ===== */
+.lp-stat-card {
+  background: var(--lp-card-bg) !important;
+  border: 1px solid var(--lp-card-border) !important;
+  border-radius: var(--lp-radius) !important;
+  box-shadow: var(--lp-shadow);
+  overflow: hidden;
+  position: relative;
+}
+.lp-stat-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--lp-primary), transparent);
+  opacity: 0.5;
+}
+.lp-stat-card .ant-card-body { padding: 16px 20px !important; }
+.lp-stat-card .ant-statistic-title { color: var(--lp-text-dim) !important; font-size: 12px !important; }
+
+/* ===== 状态指示灯 ===== */
+.lp-status-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.lp-status-dot.live {
+  background: var(--lp-success);
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5);
+  animation: lpPulse 2s infinite;
+}
+.lp-status-dot.ready { background: var(--lp-primary); }
+.lp-status-dot.pending { background: #cbd5e1; }
+.lp-status-dot.ended { background: var(--lp-danger); }
+@keyframes lpPulse {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4); }
+  70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+/* ===== LIVE 徽章 ===== */
+.lp-live-badge {
+  position: absolute;
+  top: 8px; left: 8px;
+  background: var(--lp-danger);
+  color: #fff;
+  padding: 2px 10px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  z-index: 5;
+}
+.lp-live-badge::before { content: '●'; margin-right: 4px; animation: lpBlink 1s infinite; }
+@keyframes lpBlink { 50% { opacity: 0.2; } }
+
+/* ===== 大按钮 ===== */
+.lp-control-btn {
+  height: 52px !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  border-radius: var(--lp-radius-sm) !important;
+  min-width: 130px;
+}
+
+/* ===== 16:9 视频 ===== */
+.lp-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  overflow: hidden;
+}
+.lp-video-wrap video {
+  position: absolute; inset: 0;
+  width: 100% !important; height: 100% !important;
+  max-height: none !important;
+  object-fit: contain;
+}
+
+/* ===== Logo ===== */
+.lp-logo {
+  height: 56px;
+  display: flex; align-items: center; justify-content: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--lp-card-border);
+}
+.lp-logo-text {
+  font-size: 16px; font-weight: 700; letter-spacing: 2px;
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.lp-logo-icon {
+  font-size: 22px;
+  color: var(--lp-primary);
+}
+
+/* ===== 紧凑网格项 ===== */
+.lp-grid-item {
+  padding: 10px;
+  border-radius: var(--lp-radius-sm);
+  text-align: center;
+  border: 1px solid var(--lp-card-border);
+  background: var(--lp-bg-soft);
+  transition: all 0.2s;
+}
+.lp-grid-item.on {
+  border-color: rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.06);
+}
+.lp-grid-item .icon { font-size: 20px; }
+.lp-grid-item .label { font-size: 11px; color: var(--lp-text-dim); margin-top: 4px; }
+.lp-grid-item.on .label { color: var(--lp-success); }
+
+/* ===== 表格 ===== */
+.ant-table-thead > tr > th {
+  background: var(--lp-bg-soft) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--lp-text-secondary) !important;
+}
+.ant-table-tbody > tr:hover > td { background: var(--lp-primary-light) !important; }

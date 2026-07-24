@@ -1,0 +1,39 @@
+# ---------- Dependencies ----------
+node_modules/
+web/client/node_modules/
+web/server/node_modules/
+
+# ---------- Build output ----------
+web/client/dist/
+web/client/.vite/
+web/client/coverage/
+
+# ---------- Secrets & environment ----------
+.env
+.env.*
+!.env.example
+
+# Sensitive runtime config (contains passwords / generated ZLM secret)
+config/password.json
+config/zlm-config.ini
+zlm/conf/config.ini
+
+# ---------- Backups / Media / Runtime data ----------
+backups/
+media/
+data/
+config/runtime/
+*.bak
+
+# ---------- Logs ----------
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ---------- OS / Editor ----------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

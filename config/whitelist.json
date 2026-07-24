@@ -1,0 +1,13 @@
+{
+  "publishIps": [
+    "127.0.0.1",
+    "::1"
+  ],
+  "playIps": [],
+  "tokens": [
+    "testtoken123"
+  ],
+  "wangsuNodes": [],
+  "publishAuthMode": "off",
+  "playAuthMode": "off"
+}

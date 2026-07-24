@@ -1,0 +1,13 @@
+[
+  {
+    "id": "1784870500826",
+    "createdAt": "2026-07-24T05:21:40.826Z",
+    "name": "验证录制",
+    "app": "live",
+    "stream": "test",
+    "startCron": "0 9 * * *",
+    "stopCron": "0 10 * * *",
+    "remark": "",
+    "active": false
+  }
+]

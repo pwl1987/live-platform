@@ -1,0 +1,38 @@
+[
+  {
+    "id": "1784870500894",
+    "createdAt": "2026-07-24T05:21:40.894Z",
+    "name": "验证转码",
+    "app": "live",
+    "sourceStream": "test",
+    "suffix": "720p",
+    "vbitrate": 500,
+    "resolution": "640x360",
+    "fps": 25,
+    "abitrate": 64,
+    "preset": "veryfast",
+    "remark": "",
+    "active": false,
+    "containerId": null,
+    "outputStream": null
+  },
+  {
+    "id": "1784870745521",
+    "createdAt": "2026-07-24T05:25:45.521Z",
+    "name": "验证转码",
+    "app": "live",
+    "sourceStream": "loop3",
+    "suffix": "720p",
+    "vbitrate": 300,
+    "resolution": "320x240",
+    "fps": 25,
+    "abitrate": 64,
+    "preset": "ultrafast",
+    "remark": "",
+    "active": false,
+    "containerId": null,
+    "outputStream": "loop3_720p",
+    "containerName": "lp-transcode-1784870745521",
+    "updatedAt": "2026-07-24T05:25:56.167Z"
+  }
+]
