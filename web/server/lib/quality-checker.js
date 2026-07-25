@@ -4,21 +4,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runOnce } from './docker-orchestrator.js';
+import { HOST_CONFIG_PATH } from './host-paths.js';
 
 const QUALITY_DIR = path.join(process.env.CONFIG_PATH || '/app/config', 'runtime', 'quality');
-const QUALITY_HOST_DIR = path.join(
-  process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config',
-  'runtime',
-  'quality'
-);
+const QUALITY_HOST_DIR = path.join(HOST_CONFIG_PATH, 'runtime', 'quality');
+
+const HISTORY_CAP = 50; // 每个房间最多保留最近 50 次质检快照
 
 function reportPath(roomId) {
   return path.join(QUALITY_DIR, `${roomId}.json`);
 }
 
+function historyPath(roomId) {
+  return path.join(QUALITY_DIR, `${roomId}.history.json`);
+}
+
 function ensureDirs() {
   fs.mkdirSync(QUALITY_DIR, { recursive: true });
   fs.mkdirSync(QUALITY_HOST_DIR, { recursive: true });
+}
+
+// 历史趋势：每次质检后追加精简快照（时间/综合态/健康分），上限 HISTORY_CAP
+export function appendHistory(roomId, snapshot) {
+  let list;
+  try { list = getHistory(roomId); } catch { list = []; }
+  list.push(snapshot);
+  if (list.length > HISTORY_CAP) list = list.slice(list.length - HISTORY_CAP);
+  fs.writeFileSync(historyPath(roomId), JSON.stringify(list, null, 2));
+  return list;
+}
+
+export function getHistory(roomId) {
+  try {
+    return JSON.parse(fs.readFileSync(historyPath(roomId), 'utf8'));
+  } catch {
+    return [];
+  }
 }
 
 // 内部 ZLM RTMP 拉流地址（ffmpeg 容器与 zlm 同网络）
@@ -28,14 +49,15 @@ export function getProbeUrl(room) {
   return `rtmp://zlm:${port}/${app}/${room.stream}`;
 }
 
-function parseRate(r) {
+// 解析 (avg_)frame_rate 类 "30000/1001" 或纯数字 → 数值 fps
+export function parseRate(r) {
   if (!r || typeof r !== 'string') return parseFloat(r) || 0;
   if (!r.includes('/')) return parseFloat(r) || 0;
   const [a, b] = r.split('/').map(Number);
   return b ? a / b : a;
 }
 
-function buildReport(room, url, raw, execStatus) {
+export function buildReport(room, url, raw, execStatus) {
   const checks = [];
   const fmt = raw && raw.format;
   const streams = (raw && raw.streams) || [];
@@ -143,6 +165,13 @@ function buildReport(room, url, raw, execStatus) {
     if (c.status === 'fail') score -= 60;
   });
   score = Math.max(0, score);
+  checks.push({
+    key: 'summary',
+    label: '综合评估',
+    status: overall,
+    message: `综合判定：${overall === 'pass' ? '通过' : overall === 'warn' ? '告警' : '不通过'}（健康分 ${score}/100）`,
+    detail: { score },
+  });
 
   return {
     roomId: room.id,
@@ -158,8 +187,13 @@ function buildReport(room, url, raw, execStatus) {
   };
 }
 
-export async function runQualityCheck(room) {
+// onProgress({ stage, message, percent }) 用于 SSE 实时推送
+export async function runQualityCheck(room, onProgress) {
+  const emit = (stage, message, percent) => {
+    if (onProgress) onProgress({ stage, message, percent });
+  };
   ensureDirs();
+  emit('queued', `已加入质检队列：${room.name || room.id}`, 10);
   const url = getProbeUrl(room);
   const name = `q-${room.id}`;
   const outFile = `/out/${name}.json`;
@@ -167,8 +201,10 @@ export async function runQualityCheck(room) {
 
   let report;
   try {
+    emit('probing', '正在 ffmpeg 容器内执行 ffprobe 探测…', 40);
     const { status } = await runOnce({ name, cmd, timeoutMs: 30000 });
     const execStatus = status === 'exited' ? 'ok' : status; // 'dead' | 'gone' | 'error'
+    emit('parsing', '探测完成，正在解析五项指标…', 80);
     const hostFile = path.join(QUALITY_HOST_DIR, `${name}.json`);
     let raw = null;
     try {
@@ -181,7 +217,14 @@ export async function runQualityCheck(room) {
   } catch {
     report = buildReport(room, url, null, 'error');
   }
+  emit('saving', '正在落盘报告并追加历史…', 95);
   fs.writeFileSync(reportPath(room.id), JSON.stringify(report, null, 2));
+  appendHistory(room.id, {
+    checkedAt: report.checkedAt,
+    overall: report.overall,
+    score: report.score,
+  });
+  emit('done', `质检完成：${report.overall}`, 100);
   return report;
 }
 
@@ -191,4 +234,61 @@ export function getReport(roomId) {
   } catch {
     return null;
   }
+}
+
+// 报告 + 历史打包，供 GET 接口一次返回
+export function getQualityBundle(roomId) {
+  const report = getReport(roomId);
+  return {
+    report,
+    history: getHistory(roomId),
+  };
+}
+
+// 批量巡检：对多个房间并发执行（受并发上限约束），onProgress 可接收聚合事件
+export async function runQualityBatch(rooms, { concurrency = 4, onProgress } = {}) {
+  const results = [];
+  let done = 0;
+  const total = rooms.length;
+  const summary = { pass: 0, warn: 0, fail: 0, error: 0, none: 0 };
+
+  const worker = async (room) => {
+    try {
+      const report = await runQualityCheck(room, (ev) => {
+        if (onProgress) onProgress({ roomId: room.id, ...ev });
+      });
+      results.push({
+        roomId: room.id,
+        roomName: room.name,
+        overall: report.overall,
+        score: report.score,
+        checkedAt: report.checkedAt,
+      });
+      summary[report.overall] = (summary[report.overall] || 0) + 1;
+    } catch (e) {
+      results.push({ roomId: room.id, roomName: room.name, overall: 'error', score: 0, error: e.message });
+      summary.error += 1;
+    } finally {
+      done += 1;
+      if (onProgress) onProgress({ stage: 'batch', done, total });
+    }
+  };
+
+  // 简单并发池
+  const queue = [...rooms];
+  const runners = [];
+  for (let i = 0; i < Math.min(concurrency, total); i += 1) {
+    runners.push(
+      (async () => {
+        while (queue.length) {
+          const room = queue.shift();
+          if (room) await worker(room);
+        }
+      })()
+    );
+  }
+  await Promise.all(runners);
+
+  results.sort((a, b) => b.score - a.score);
+  return { total, results, summary };
 }

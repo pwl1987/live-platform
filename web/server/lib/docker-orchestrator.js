@@ -1,6 +1,8 @@
 // Docker 容器编排器 - 经 docker-socket-proxy 动态创建/停止/删除 ffmpeg 容器
 // 用于：假直播、插播、转码（ZLM 原生不支持的编排场景）
 import axios from 'axios';
+import path from 'node:path';
+import { HOST_MEDIA_PATH, HOST_RECORD_PATH, HOST_CONFIG_PATH } from './host-paths.js';
 
 const PROXY_URL = process.env.DOCKER_PROXY_URL;
 // 仅在使用 docker API 前校验（不在模块加载期抛错，便于纯函数单测）
@@ -38,11 +40,11 @@ function parseMemoryLimit(str, fallbackBytes) {
 function buildContainerSpec({ cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT }) {
   const allMounts = [
     // 素材库（只读）- 用宿主机绝对路径挂载（docker-orchestrator 创建容器需要宿主机路径）
-    { Type: 'bind', Source: process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media', Target: '/media', ReadOnly: true },
+    { Type: 'bind', Source: HOST_MEDIA_PATH, Target: '/media', ReadOnly: true },
     // 录制目录（可写）
-    { Type: 'bind', Source: process.env.HOST_RECORD_PATH || '/home/ubuntu/live-platform/data/record', Target: '/record' },
+    { Type: 'bind', Source: HOST_RECORD_PATH, Target: '/record' },
     // 配置目录（播放列表 list.txt）- 宿主机路径
-    { Type: 'bind', Source: process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config', Target: '/config', ReadOnly: true },
+    { Type: 'bind', Source: HOST_CONFIG_PATH, Target: '/config', ReadOnly: true },
     ...mounts.map((m) => ({ Type: 'bind', Source: m.source, Target: m.target, ReadOnly: !!m.readOnly })),
   ];
 
@@ -156,7 +158,7 @@ async function listManagedContainers() {
 // 一次性执行（信号质检探针）：运行即退出，ffprobe 结果写入挂载的 /out 目录（宿主机可读）
 // 不设置 unless-stopped，避免探针退出后被重启；输出落盘而非依赖 /wait 端点（docker-socket-proxy 未暴露）
 function buildProbeSpec({ name, cmd }) {
-  const qualityHost = `${process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config'}/runtime/quality`;
+  const qualityHost = path.join(HOST_CONFIG_PATH, 'runtime', 'quality');
   return {
     Image: PROJECT_IMAGE,
     Entrypoint: ['/bin/sh', '-c'],
@@ -164,9 +166,9 @@ function buildProbeSpec({ name, cmd }) {
     HostConfig: {
       RestartPolicy: { Name: 'no' },
       Binds: [
-        `${process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media'}:/media:ro`,
-        `${process.env.HOST_RECORD_PATH || '/home/ubuntu/live-platform/data/record'}:/record`,
-        `${process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config'}:/config:ro`,
+        `${HOST_MEDIA_PATH}:/media:ro`,
+        `${HOST_RECORD_PATH}:/record`,
+        `${HOST_CONFIG_PATH}:/config:ro`,
         `${qualityHost}:/out`,
       ],
       NetworkMode: NETWORK,

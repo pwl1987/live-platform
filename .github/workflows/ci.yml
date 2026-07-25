@@ -1,15 +1,29 @@
 name: CI
 
+# 6-5 eslint / test / build 合并门禁固化：
+# 任意 lint / test / 类型检查失败 → 对应 job 失败 → gate 失败 → 阻断合并。
+# 在 GitHub 仓库 Settings → Branches 将 `gate` 设为 main 的 required status check。
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
+# 最小权限：CI 仅读取代码并上报检查结果，不写任何仓库内容
+permissions:
+  contents: read
+
+# 同 ref 新提交取消进行中的旧运行，节省资源、加速反馈
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Backend lint & test
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web/server
@@ -18,14 +32,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Install dependencies
-        run: npm ci || npm install
-      - name: Lint and test (gate)
-        run: npm run ci   # eslint . && node --test
+          cache: npm
+          cache-dependency-path: web/server/package-lock.json
+      # 严格 npm ci：锁定 lockfile，漂移即失败，
+      # 不允许 || npm install 静默回退（回退会掩盖依赖不一致、破坏可重现性）
+      - name: Install dependencies (reproducible)
+        run: npm ci
+      # eslint 门禁：eslint.config.js 已开启 --max-warnings 0，warning 也阻断
+      - name: Lint (eslint gate)
+        run: npm run lint
+      # 单测门禁：node:test 内置 runner
+      - name: Test (node:test gate)
+        run: npm test
 
   frontend:
     name: Frontend type-check & build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web/client
@@ -34,7 +57,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Install dependencies
-        run: npm ci || npm install
+          cache: npm
+          cache-dependency-path: web/client/package-lock.json
+      - name: Install dependencies (reproducible)
+        run: npm ci
+      # 类型检查 + 构建门禁：tsc -b && vite build
       - name: Build (tsc -b && vite build)
         run: npm run build
+
+  # 单一合并门禁：后端 lint/test 与前端 build 全绿才通过。
+  # 将本 job 设为分支保护的 required check，即可用一个开关阻断非法合并。
+  gate:
+    name: Merge gate
+    needs: [backend, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require backend & frontend green
+        run: |
+          if [ "${{ needs.backend.result }}" != "success" ] || [ "${{ needs.frontend.result }}" != "success" ]; then
+            echo "Gate failed → backend=${{ needs.backend.result }} frontend=${{ needs.frontend.result }}"
+            exit 1
+          fi
+          echo "All gates passed."

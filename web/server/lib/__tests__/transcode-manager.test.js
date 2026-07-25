@@ -1,6 +1,22 @@
-import test from 'node:test';
+// Story 3-1 转码命令构建单测（纯函数，不触达 docker.sock / ffmpeg / config）。
+// 通过动态导入前设置隔离 CONFIG_PATH，避免模块顶层 createCrudStore 写入真实 config/，
+// 保证门禁只因真实逻辑 bug 才失败（不依赖运行环境文件系统可写性）。
+import test, { before } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTranscodeArgs, detectHwAccel } from '../transcode-manager.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-tc-ut-'));
+process.env.CONFIG_PATH = dir;
+process.env.STORE_DRIVER = 'json';
+
+let buildTranscodeArgs, detectHwAccel;
+before(async () => {
+  const m = await import('../transcode-manager.js');
+  buildTranscodeArgs = m.buildTranscodeArgs;
+  detectHwAccel = m.detectHwAccel;
+});
 
 const SRC = 'rtmp://zlm:1935/live/src';
 const DST = 'rtmp://zlm:1935/live/src_transcode';

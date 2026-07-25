@@ -110,9 +110,9 @@ services:
       - STORE_DRIVER=${STORE_DRIVER:-json}
       - SQLITE_PATH=${SQLITE_PATH:-/app/data/store.db}
       # 宿主机路径（供 docker-orchestrator 创建 ffmpeg 容器时挂载用）
-      - HOST_MEDIA_PATH=/home/ubuntu/live-platform/media
-      - HOST_RECORD_PATH=/home/ubuntu/live-platform/data/record
-      - HOST_CONFIG_PATH=/home/ubuntu/live-platform/config
+      - HOST_MEDIA_PATH=${HOST_MEDIA_PATH:-/home/ubuntu/live-platform/media}
+      - HOST_RECORD_PATH=${HOST_RECORD_PATH:-/home/ubuntu/live-platform/data/record}
+      - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
       - DOCKER_NETWORK=live-platform_default
       # E-01：经 docker-socket-proxy 暴露受限 Docker API，禁止挂载 raw socket
       - DOCKER_PROXY_URL=http://docker-socket-proxy:2375
