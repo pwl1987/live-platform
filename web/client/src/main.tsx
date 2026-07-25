@@ -10,9 +10,8 @@ import './index.css';
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-    <ConfigProvider locale={zhCN} theme={{
+    <ConfigProvider locale={zhCN}     theme={{
       token: {
-        colorPrimary: '#3b82f6',
         borderRadius: 8,
         fontSize: 13,
       },

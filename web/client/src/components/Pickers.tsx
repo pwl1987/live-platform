@@ -1,5 +1,6 @@
 // 通用可复用组件
 import { TimePicker, Select, Tag } from 'antd';
+import { VideoCameraOutlined, FileImageOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 
 // ============ 时间选择器（HH:MM:SS）============
@@ -23,10 +24,10 @@ export function TimePickerSS({ value, onChange }: any) {
 export function MediaPicker({ value, onChange, mediaData, filter = 'all', placeholder = '选择素材' }: any) {
   let options: any[] = [];
   if (filter === 'video' || filter === 'all') {
-    options = [...options, ...(mediaData?.videos || []).map((f: any) => ({ value: f.path, label: `🎬 ${f.name}`, data: f }))];
+    options = [...options, ...(mediaData?.videos || []).map((f: any) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><VideoCameraOutlined />{f.name}</span>, data: f }))];
   }
   if (filter === 'image' || filter === 'all') {
-    options = [...options, ...(mediaData?.images || []).map((f: any) => ({ value: f.path, label: `🖼️ ${f.name}`, data: f }))];
+    options = [...options, ...(mediaData?.images || []).map((f: any) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FileImageOutlined />{f.name}</span>, data: f }))];
   }
   return (
     <Select
@@ -35,7 +36,7 @@ export function MediaPicker({ value, onChange, mediaData, filter = 'all', placeh
       placeholder={placeholder}
       options={options}
       showSearch
-      optionFilterProp="label"
+      filterOption={(input, option) => (option?.labelText || '').toLowerCase().includes(input.toLowerCase())}
       notFoundContent="素材库为空，请先上传"
       allowClear
     />

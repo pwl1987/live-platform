@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Card, Upload, Table, Button, App, Tabs, Tag, Typography, Empty } from 'antd';
-import { UploadOutlined, ReloadOutlined, VideoCameraOutlined, FileImageOutlined, InboxOutlined } from '@ant-design/icons';
+import { UploadOutlined, ReloadOutlined, VideoCameraOutlined, FileImageOutlined, InboxOutlined, LoadingOutlined, LinkOutlined } from '@ant-design/icons';
 import api from '../api';
 
 function fmtSize(b: number) {
@@ -39,7 +39,7 @@ export default function Media() {
 
   const columns = [
     { title: '文件名', dataIndex: 'name', render: (n: string, r: any) => (
-      <span><span style={{ marginRight: 8 }}>{r.path?.includes('image') || r.path?.includes('overlay') ? '🖼️' : '🎬'}</span>{n}</span>
+      <span><span style={{ marginRight: 8 }}>{r.path?.includes('image') || r.path?.includes('overlay') ? <FileImageOutlined /> : <VideoCameraOutlined />}</span>{n}</span>
     )},
     { title: '大小', dataIndex: 'size', render: fmtSize, width: 100 },
     { title: '修改时间', dataIndex: 'mtime', render: (t: number) => new Date(t).toLocaleString('zh-CN'), width: 180 },
@@ -61,10 +61,10 @@ export default function Media() {
     <div>
       {/* 上传区域 */}
       <Card className="lp-content-card" style={{ marginBottom: 16 }}>
-        <Upload.Dragger {...uploadProps} style={{ padding: 16, background: '#fafafa', borderRadius: 10, border: '2px dashed #d9d9d9' }}>
-          <p style={{ fontSize: 40, color: '#4096ff', marginBottom: 8 }}>{uploading ? '⏳' : '📎'}</p>
+        <Upload.Dragger {...uploadProps} style={{ padding: 16, background: 'var(--lp-bg-soft)', borderRadius: 10, border: '2px dashed var(--lp-card-border)' }}>
+          <p style={{ fontSize: 40, color: 'var(--lp-primary)', marginBottom: 8 }}>{uploading ? <LoadingOutlined /> : <LinkOutlined />}</p>
           <p style={{ fontSize: 15, fontWeight: 500, marginBottom: 4 }}>{uploading ? '上传中...' : '点击或拖拽文件到此区域上传'}</p>
-          <p style={{ color: '#999', fontSize: 12 }}>支持视频(mp4/mkv)、图片(jpg/png)、角标素材(上传到"角标"Tab时自动归类) · 最大 2GB</p>
+          <p style={{ color: 'var(--lp-text-secondary)', fontSize: 12 }}>支持视频(mp4/mkv)、图片(jpg/png)、角标素材(上传到"角标"Tab时自动归类) · 最大 2GB</p>
         </Upload.Dragger>
       </Card>
 

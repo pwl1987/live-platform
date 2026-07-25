@@ -28,7 +28,7 @@ export default function Player() {
               ]}
             />
             <a
-              style={{ color: '#3b82f6', cursor: 'pointer' }}
+              style={{ color: 'var(--lp-primary)', cursor: 'pointer' }}
               onClick={() => setActive((v) => !v)}
             >
               <PlayCircleOutlined /> {active ? '停止' : '播放'}
@@ -49,7 +49,7 @@ export default function Player() {
               alignItems: 'center',
               justifyContent: 'center',
               background: '#000',
-              color: '#888',
+              color: 'var(--lp-text-secondary)',
               borderRadius: 8,
             }}
           >

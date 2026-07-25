@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Descriptions, Tag, Button, App, Row, Col, Statistic, Spin } from 'antd';
+import { Card, Descriptions, Tag, Button, App, Row, Col, Statistic, Spin, Skeleton } from 'antd';
 import { ReloadOutlined, CheckCircleOutlined, CloseCircleOutlined, CloudServerOutlined, CodeOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import api from '../api';
 
@@ -22,14 +22,14 @@ export default function Settings() {
   };
   useEffect(() => { load(); }, []);
 
-  if (loading) return <div style={{ textAlign: 'center', padding: 80 }}><Spin size="large" /></div>;
+  if (loading) return <Card className="lp-content-card"><Skeleton active paragraph={{ rows: 6 }} /></Card>;
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
       <Row gutter={16} style={{ marginBottom: 16 }}>
         <Col span={8}>
           <Card className="lp-stat-card">
-            <Statistic title="ZLM 连接" value={health?.ok ? '正常' : '异常'} prefix={health?.ok ? <CheckCircleOutlined style={{ color: '#52c41a' }} /> : <CloseCircleOutlined style={{ color: '#ff4d4f' }} />} valueStyle={{ color: health?.ok ? '#52c41a' : '#ff4d4f' }} />
+            <Statistic title="ZLM 连接" value={health?.ok ? '正常' : '异常'} prefix={health?.ok ? <CheckCircleOutlined style={{ color: 'var(--lp-success)' }} /> : <CloseCircleOutlined style={{ color: 'var(--lp-danger)' }} />} valueStyle={{ color: health?.ok ? 'var(--lp-success)' : 'var(--lp-danger)' }} />
           </Card>
         </Col>
         <Col span={8}>

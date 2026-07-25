@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { Row, Col, Card, Statistic, Table, Tag, Progress, Alert, Spin } from 'antd';
+import { Row, Col, Card, Statistic, Table, Tag, Progress, Alert, Spin, Skeleton } from 'antd';
 // 按需引入 echarts，仅注册仪表盘用到的图表与组件，减小包体（UX-DR-03）
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -8,6 +8,8 @@ import { GridComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 import api from '../api';
+import { useUiStore } from '../stores/uiStore';
+import { cssVar } from '../theme/cssVar';
 
 function fmtBytes(b: number) {
   if (!b) return '0';
@@ -21,6 +23,7 @@ export default function Dashboard() {
   const [cpuHist, setCpuHist] = useState<number[]>(Array(40).fill(0));
   const [memHist, setMemHist] = useState<number[]>(Array(40).fill(0));
   const timer = useRef<any>();
+  const dark = useUiStore((s) => s.dark);
 
   const load = async () => {
     try {
@@ -32,7 +35,7 @@ export default function Dashboard() {
   };
   useEffect(() => { load(); timer.current = setInterval(load, 2000); return () => clearInterval(timer.current); }, []);
 
-  if (!data) return <div style={{ textAlign: 'center', padding: 80 }}><Spin /></div>;
+  if (!data) return <Card className="lp-content-card"><Skeleton active paragraph={{ rows: 8 }} /></Card>;
   const { host, containers, streams } = data;
   const cpuAlert = host.cpu.usage > 80;
   const totalViewers = streams.streams.reduce((s: number, x: any) => s + (x.totalReaderCount || 0), 0);
@@ -48,15 +51,15 @@ export default function Dashboard() {
   });
 
   const stats = [
-    { title: 'CPU', value: host.cpu.usage.toFixed(1), suffix: '%', color: '#3b82f6', hist: cpuHist, sub: `${host.cpu.cores}核` },
-    { title: '内存', value: host.memory.usage.toFixed(1), suffix: '%', color: '#10b981', hist: memHist, sub: `${fmtBytes(host.memory.used)}/${fmtBytes(host.memory.total)}` },
-    { title: '活跃流', value: streams.totalStreams, suffix: '', color: '#8b5cf6', sub: `${totalViewers} 观众` },
-    { title: '带宽', value: fmtBytes(totalBw), suffix: '/s', color: '#f59e0b', sub: `${containers.length} 容器` },
+    { title: 'CPU', value: host.cpu.usage.toFixed(1), suffix: '%', color: cssVar('--lp-primary', '#3b82f6'), hist: cpuHist, sub: `${host.cpu.cores}核` },
+    { title: '内存', value: host.memory.usage.toFixed(1), suffix: '%', color: cssVar('--lp-success', '#10b981'), hist: memHist, sub: `${fmtBytes(host.memory.used)}/${fmtBytes(host.memory.total)}` },
+    { title: '活跃流', value: streams.totalStreams, suffix: '', color: cssVar('--lp-accent', '#8b5cf6'), sub: `${totalViewers} 观众` },
+    { title: '带宽', value: fmtBytes(totalBw), suffix: '/s', color: cssVar('--lp-warning', '#f59e0b'), sub: `${containers.length} 容器` },
   ];
 
   return (
     <div>
-      {cpuAlert && <Alert type="error" showIcon message={`⚠ CPU 使用率过高: ${host.cpu.usage.toFixed(1)}%`} style={{ marginBottom: 12, borderRadius: 8 }} />}
+      {cpuAlert && <Alert type="error" showIcon message={`CPU 使用率过高: ${host.cpu.usage.toFixed(1)}%`} style={{ marginBottom: 12, borderRadius: 8 }} />}
 
       {/* 统计卡片 - 紧凑四列 + 迷你折线 */}
       <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
@@ -73,7 +76,7 @@ export default function Dashboard() {
                   <div style={{ fontSize: 11, color: 'var(--lp-text-dim)', marginTop: 2 }}>{s.sub}</div>
                 </div>
               </div>
-              {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactEChartsCore echarts={echarts} option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
+              {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactEChartsCore key={dark ? 'd' : 'l'} echarts={echarts} option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
             </Card>
           </Col>
         ))}
@@ -82,7 +85,7 @@ export default function Dashboard() {
       {/* 容器 + 活跃流（左右并排，首屏可见） */}
       <Row gutter={[12, 12]}>
         <Col xs={24} lg={10}>
-          <Card title="🐳 容器资源" size="small" className="lp-content-card">
+          <Card title="容器资源" size="small" className="lp-content-card">
             <Table size="small" rowKey="name" pagination={false} dataSource={containers} columns={[
               { title: '容器', dataIndex: 'name', width: 80, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
               { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => <span className={`lp-status-dot ${s === 'running' ? 'live' : 'ended'}`} style={{ width: 6, height: 6 }} /> },
@@ -93,7 +96,7 @@ export default function Dashboard() {
           </Card>
         </Col>
         <Col xs={24} lg={14}>
-          <Card title={`📺 活跃流 (${streams.totalStreams})`} size="small" className="lp-content-card">
+          <Card title={`活跃流 (${streams.totalStreams})`} size="small" className="lp-content-card">
             {streams.totalStreams === 0 ? (
               <div style={{ textAlign: 'center', padding: 32, color: 'var(--lp-text-dim)', fontSize: 13 }}>暂无活跃流</div>
             ) : (

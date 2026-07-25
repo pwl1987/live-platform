@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Card, Form, Input, Button, Typography, App, Tag, Tabs, Space } from 'antd';
-import { CopyOutlined, LinkOutlined, ExportOutlined, ImportOutlined } from '@ant-design/icons';
+import { CopyOutlined, LinkOutlined, ExportOutlined, ImportOutlined, GlobalOutlined, HomeOutlined, VideoCameraOutlined, ApiOutlined, ThunderboltOutlined, MobileOutlined } from '@ant-design/icons';
 import api from '../api';
 
 export default function UrlGenerator() {
@@ -15,9 +15,9 @@ export default function UrlGenerator() {
   const copy = (text: string) => { navigator.clipboard.writeText(text); message.success('已复制到剪贴板'); };
 
   const UrlRow = ({ icon, label, url, color }: any) => (
-    <div style={{ display: 'flex', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid #f5f5f5' }}>
+    <div style={{ display: 'flex', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--lp-card-border)' }}>
       <Tag color={color} style={{ width: 90, textAlign: 'center', marginRight: 12 }}>{icon} {label}</Tag>
-      <code style={{ flex: 1, fontSize: 13, color: '#333', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</code>
+      <code style={{ flex: 1, fontSize: 13, color: 'var(--lp-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</code>
       <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(url)} />
     </div>
   );
@@ -50,12 +50,12 @@ export default function UrlGenerator() {
                 items={[
                   {
                     key: 'public',
-                    label: <Space>🌐 公网地址 <Tag color="orange">{urls.public.ip}</Tag></Space>,
+                    label: <Space><GlobalOutlined />公网地址 <Tag color="orange">{urls.public.ip}</Tag></Space>,
                     children: null,
                   },
                   {
                     key: 'internal',
-                    label: <Space>🏠 内网地址 <Tag color="green">{urls.internal.ip}</Tag></Space>,
+                    label: <Space><HomeOutlined />内网地址 <Tag color="green">{urls.internal.ip}</Tag></Space>,
                     children: null,
                   },
                 ]}
@@ -68,17 +68,17 @@ export default function UrlGenerator() {
             </Card>
           )}
 
-          <Card className="lp-content-card" title={<><ExportOutlined style={{ color: '#4096ff' }} /> 推流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small" style={{ marginBottom: 16 }}>
-            <UrlRow icon="🎬" label="RTMP" url={publishUrls.rtmp} color="blue" />
-            <UrlRow icon="📹" label="RTSP" url={publishUrls.rtsp} color="cyan" />
-            <UrlRow icon="📡" label="SRT" url={publishUrls.srt} color="geekblue" />
+          <Card className="lp-content-card" title={<><ExportOutlined style={{ color: 'var(--lp-primary)' }} /> 推流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small" style={{ marginBottom: 16 }}>
+            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={publishUrls.rtmp} color="blue" />
+            <UrlRow icon={<ApiOutlined />} label="RTSP" url={publishUrls.rtsp} color="cyan" />
+            <UrlRow icon={<GlobalOutlined />} label="SRT" url={publishUrls.srt} color="geekblue" />
           </Card>
-          <Card className="lp-content-card" title={<><ImportOutlined style={{ color: '#52c41a' }} /> 拉流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small">
-            <UrlRow icon="🎬" label="RTMP" url={playUrls.rtmp} color="green" />
-            <UrlRow icon="⚡" label="HTTP-FLV" url={playUrls['http-flv']} color="lime" />
-            <UrlRow icon="📱" label="HLS" url={playUrls.hls} color="gold" />
-            <UrlRow icon="🌐" label="WebRTC" url={playUrls.webrtc} color="purple" />
-            <UrlRow icon="📡" label="SRT" url={playUrls.srt} color="geekblue" />
+          <Card className="lp-content-card" title={<><ImportOutlined style={{ color: 'var(--lp-success)' }} /> 拉流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small">
+            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={playUrls.rtmp} color="green" />
+            <UrlRow icon={<ThunderboltOutlined />} label="HTTP-FLV" url={playUrls['http-flv']} color="lime" />
+            <UrlRow icon={<MobileOutlined />} label="HLS" url={playUrls.hls} color="gold" />
+            <UrlRow icon={<GlobalOutlined />} label="WebRTC" url={playUrls.webrtc} color="purple" />
+            <UrlRow icon={<GlobalOutlined />} label="SRT" url={playUrls.srt} color="geekblue" />
           </Card>
         </>
       )}

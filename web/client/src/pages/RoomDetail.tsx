@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps } from 'antd';
-import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, SearchOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
@@ -9,10 +9,10 @@ import { useConfigStore, resolvePlayBase } from '../stores/configStore';
 import { useRoomStore } from '../stores/roomStore';
 
 const STATUS_META: any = {
-  pending: { label: '未开始', color: 'default', dot: 'pending', text: '#64748b', desc: '房间已创建，等待配置就绪' },
-  ready:   { label: '预直播', color: 'processing', dot: 'ready', text: '#3b82f6', desc: '已就绪，正在推送垫片预告，观众可拉流' },
-  live:    { label: '直播中', color: 'success', dot: 'live', text: '#10b981', desc: '正式直播中' },
-  ended:   { label: '已结束', color: 'error', dot: 'ended', text: '#ef4444', desc: '本场已结束，可重新准备' },
+  pending: { label: '未开始', color: 'default', dot: 'pending', text: 'var(--lp-text-secondary)', desc: '房间已创建，等待配置就绪' },
+  ready:   { label: '预直播', color: 'processing', dot: 'ready', text: 'var(--lp-primary)', desc: '已就绪，正在推送垫片预告，观众可拉流' },
+  live:    { label: '直播中', color: 'success', dot: 'live', text: 'var(--lp-success)', desc: '正式直播中' },
+  ended:   { label: '已结束', color: 'error', dot: 'ended', text: 'var(--lp-danger)', desc: '本场已结束，可重新准备' },
 };
 
 export default function RoomDetail() {
@@ -72,7 +72,7 @@ export default function RoomDetail() {
         <Space>
           <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={() => navigate('/rooms')} />
           <span style={{ color: 'var(--lp-text-dim)', fontSize: 13 }}>直播间管理</span>
-          <span style={{ color: '#d9d9d9' }}>/</span>
+          <span style={{ color: 'var(--lp-card-border)' }}>/</span>
           <span style={{ fontWeight: 600, fontSize: 16 }}>{room.name}</span>
           <span className={`lp-status-dot ${sm.dot}`} />
           <Tag color={sm.color} style={{ marginLeft: 0 }}>{sm.label}</Tag>
@@ -119,16 +119,16 @@ function OverviewTab({ room, onAct, onSave }: any) {
 
   // 功能状态网格
   const features = [
-    { key: 'source', label: '内容源', icon: '📡', active: room.source?.mode },
-    { key: 'filler', label: '垫片', icon: '🎬', active: room.filler },
-    { key: 'forwards', label: '转推', icon: '🔄', active: room.forwards?.length },
-    { key: 'record', label: '录制', icon: '💾', active: room.record?.mode },
-    { key: 'transcode', label: '转码', icon: '⚙️', active: room.transcode },
-    { key: 'delay', label: '延时', icon: '⏱️', active: room.delay?.active },
-    { key: 'audio', label: '音频', icon: '🔊', active: room.audio?.active },
-    { key: 'switcher', label: '切播', icon: '🔀', active: room.switcher },
-    { key: 'overlays', label: '角标', icon: '🏷️', active: room.overlays?.length },
-    { key: 'epg', label: 'EPG', icon: '📅', active: room.epg?.programs?.length },
+    { key: 'source', label: '内容源', icon: <GlobalOutlined />, active: room.source?.mode },
+    { key: 'filler', label: '垫片', icon: <VideoCameraOutlined />, active: room.filler },
+    { key: 'forwards', label: '转推', icon: <SwapOutlined />, active: room.forwards?.length },
+    { key: 'record', label: '录制', icon: <SaveOutlined />, active: room.record?.mode },
+    { key: 'transcode', label: '转码', icon: <SettingOutlined />, active: room.transcode },
+    { key: 'delay', label: '延时', icon: <FieldTimeOutlined />, active: room.delay?.active },
+    { key: 'audio', label: '音频', icon: <SoundOutlined />, active: room.audio?.active },
+    { key: 'switcher', label: '切播', icon: <RetweetOutlined />, active: room.switcher },
+    { key: 'overlays', label: '角标', icon: <TagOutlined />, active: room.overlays?.length },
+    { key: 'epg', label: 'EPG', icon: <CalendarOutlined />, active: room.epg?.programs?.length },
   ];
 
   return (
@@ -155,12 +155,12 @@ function OverviewTab({ room, onAct, onSave }: any) {
             <div style={{ textAlign: 'center', marginBottom: 24 }}>
               <span className={`lp-status-dot ${sm.dot}`} style={{ width: 14, height: 14, display: 'inline-block', verticalAlign: 'middle' }} />
               <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 8, color: sm.text }}>{sm.label}</span>
-              {room.status === 'live' && <div style={{ color: '#999', fontSize: 13, marginTop: 4 }}>已播出 {Math.floor(liveDuration/60)}分{liveDuration%60}秒</div>}
+              {room.status === 'live' && <div style={{ color: 'var(--lp-text-secondary)', fontSize: 13, marginTop: 4 }}>已播出 {Math.floor(liveDuration/60)}分{liveDuration%60}秒</div>}
             </div>
             {/* 控制按钮 */}
             <div style={{ textAlign: 'center', marginBottom: 16 }}>
               {room.status === 'pending' && <Button type="primary" className="lp-control-btn" icon={<CheckCircleOutlined />} onClick={() => onAct('ready')}>准备就绪</Button>}
-              {room.status === 'ready' && <Button type="primary" className="lp-control-btn" style={{ background: 'linear-gradient(135deg, #52c41a, #389e0d)', border: 'none' }} icon={<PlayCircleOutlined />} onClick={() => onAct('start')}>启动直播</Button>}
+              {room.status === 'ready' && <Button type="primary" className="lp-control-btn" style={{ background: 'linear-gradient(135deg, var(--lp-success), color-mix(in srgb, var(--lp-success) 65%, #000))', border: 'none' }} icon={<PlayCircleOutlined />} onClick={() => onAct('start')}>启动直播</Button>}
               {room.status === 'live' && (
                 <Popconfirm title="结束直播？" description="将停止当前播出并清理全部功能" okText="结束" okButtonProps={{ danger: true }} onConfirm={() => onAct('stop')}>
                   <Button danger className="lp-control-btn" icon={<StopOutlined />}>结束直播</Button>
@@ -173,21 +173,21 @@ function OverviewTab({ room, onAct, onSave }: any) {
               )}
             </div>
             <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <Button type="text" onClick={() => setSchedOpen(true)}>⏰ 定时播出设置</Button>
+              <Button type="text" icon={<ScheduleOutlined />} onClick={() => setSchedOpen(true)}>定时播出设置</Button>
             </div>
             {/* 功能状态网格 */}
-            <div style={{ borderTop: '1px solid #f0f0f0', paddingTop: 16 }}>
-              <div style={{ fontSize: 13, color: '#999', marginBottom: 10 }}>功能概览</div>
+              <div style={{ borderTop: '1px solid var(--lp-card-border)', paddingTop: 16 }}>
+              <div style={{ fontSize: 13, color: 'var(--lp-text-secondary)', marginBottom: 10 }}>功能概览</div>
               <Row gutter={[8, 8]}>
                 {features.map((f) => (
                   <Col key={f.key} span={8}>
                     <div style={{
                       padding: '8px 6px', borderRadius: 8, textAlign: 'center',
-                      background: f.active ? '#f6ffed' : '#fafafa',
-                      border: `1px solid ${f.active ? '#b7eb8f' : '#f0f0f0'}`,
+                      background: f.active ? 'var(--lp-success-bg)' : 'var(--lp-bg-soft)',
+                      border: `1px solid ${f.active ? 'var(--lp-success-border)' : 'var(--lp-card-border)'}`,
                     }}>
-                      <div style={{ fontSize: 18 }}>{f.icon}</div>
-                      <div style={{ fontSize: 11, color: f.active ? '#52c41a' : '#ccc', marginTop: 2 }}>{f.label}</div>
+                      <div style={{ fontSize: 18, color: f.active ? 'var(--lp-success)' : 'var(--lp-text-secondary)' }}>{f.icon}</div>
+                      <div style={{ fontSize: 11, color: f.active ? 'var(--lp-success)' : 'var(--lp-text-secondary)', marginTop: 2 }}>{f.label}</div>
                     </div>
                   </Col>
                 ))}
@@ -208,16 +208,16 @@ function OverviewTab({ room, onAct, onSave }: any) {
       </Row>
 
       {/* 推拉流地址 */}
-      <Card title="📡 推拉流地址" className="lp-content-card" size="small" style={{ marginBottom: 16 }}>
+      <Card title={<Space size={4}><ApiOutlined />推拉流地址</Space>} className="lp-content-card" size="small" style={{ marginBottom: 16 }}>
         <Descriptions column={1} size="small">
-          <Descriptions.Item label="RTMP 推流"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{rtmpPush}</code></Descriptions.Item>
-          <Descriptions.Item label="HTTP-FLV"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{flv}</code></Descriptions.Item>
-          <Descriptions.Item label="HLS"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{`${playBase}/live/${room.stream}/hls.m3u8`}</code></Descriptions.Item>
+          <Descriptions.Item label="RTMP 推流"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{rtmpPush}</code></Descriptions.Item>
+          <Descriptions.Item label="HTTP-FLV"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{flv}</code></Descriptions.Item>
+          <Descriptions.Item label="HLS"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{`${playBase}/live/${room.stream}/hls.m3u8`}</code></Descriptions.Item>
         </Descriptions>
       </Card>
 
-      <Modal title="⏰ 定时播出设置" open={schedOpen} onOk={async () => { await onSave('schedule', await schedForm.validateFields()); setSchedOpen(false); }} onCancel={() => setSchedOpen(false)}>
-        <p style={{ color: '#999' }}>设置后，房间到点自动就绪→启动 或 停止</p>
+      <Modal title="定时播出设置" open={schedOpen} onOk={async () => { await onSave('schedule', await schedForm.validateFields()); setSchedOpen(false); }} onCancel={() => setSchedOpen(false)}>
+        <p style={{ color: 'var(--lp-text-secondary)' }}>设置后，房间到点自动就绪→启动 或 停止</p>
         <Form form={schedForm} layout="vertical" initialValues={room.schedule || {}}>
           <Form.Item name="startCron" label="定时启动" tooltip="到点自动从预直播→直播中"><CronTimePicker /></Form.Item>
           <Form.Item name="stopCron" label="定时结束" tooltip="到点自动结束直播"><CronTimePicker /></Form.Item>
@@ -245,15 +245,15 @@ function SourceTab({ room, onSave }: any) {
   const copy = (text: string) => { navigator.clipboard.writeText(text); message.success('已复制'); };
 
   return (
-    <Card title="📡 内容源" className="lp-content-card" extra={src && <Tag color={src.mode === 'push' ? 'blue' : 'cyan'}>{src.mode === 'push' ? '推流' : '拉流'}</Tag>}>
+    <Card title={<Space size={4}><ApiOutlined />内容源</Space>} className="lp-content-card" extra={src && <Tag color={src.mode === 'push' ? 'blue' : 'cyan'}>{src.mode === 'push' ? '推流' : '拉流'}</Tag>}>
       {!editing && src ? (
         <>
           <Descriptions column={1} size="small" bordered>
-            <Descriptions.Item label="模式">{src.mode === 'push' ? '📤 推流模式（外部推入）' : '📥 拉流模式（主动拉取）'}</Descriptions.Item>
+            <Descriptions.Item label="模式">{src.mode === 'push' ? '推流模式（外部推入）' : '拉流模式（主动拉取）'}</Descriptions.Item>
             {src.mode === 'push' && <Descriptions.Item label="推流地址">
-              <Space><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{pushUrl}</code><Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copy(pushUrl)}>复制</Button></Space>
+              <Space><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{pushUrl}</code><Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copy(pushUrl)}>复制</Button></Space>
             </Descriptions.Item>}
-            {src.mode === 'pull' && <Descriptions.Item label="拉流地址"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{src.url || '(未设置)'}</code></Descriptions.Item>}
+            {src.mode === 'pull' && <Descriptions.Item label="拉流地址"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{src.url || '(未设置)'}</code></Descriptions.Item>}
             {src.type && <Descriptions.Item label="协议"><Tag>{src.type.toUpperCase()}</Tag></Descriptions.Item>}
           </Descriptions>
           <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(src); setEditing(true); setCheckResult(null); }}>编辑</Button>
@@ -262,8 +262,8 @@ function SourceTab({ room, onSave }: any) {
         <Form form={form} layout="vertical" initialValues={src || { mode: 'push', type: 'rtmp', autoRetry: true }}>
           <Form.Item name="mode" label="接入模式">
             <Select onChange={() => setCheckResult(null)} options={[
-              { value: 'push', label: '📤 推流模式（系统分配地址，等外部推入）' },
-              { value: 'pull', label: '📥 拉流模式（系统主动拉取外部流）' },
+              { value: 'push', label: '推流模式（系统分配地址，等外部推入）' },
+              { value: 'pull', label: '拉流模式（系统主动拉取外部流）' },
             ]} />
           </Form.Item>
           {form.getFieldValue('mode') === 'pull' && (
@@ -282,8 +282,8 @@ function SourceTab({ room, onSave }: any) {
                   try { setCheckResult(await api.rooms.checkSource(url)); }
                   catch { setCheckResult({ valid: false, error: '检测失败' }); }
                   finally { setChecking(false); }
-                }}>🔍 检测有效性</Button>
-                {checkResult && <Tag color={checkResult.valid ? 'green' : 'red'}>{checkResult.valid ? `✅ 有效 ${checkResult.info?.video ? `(${checkResult.info.video.width}x${checkResult.info.video.height})` : ''}` : `❌ ${checkResult.error || '无法连接'}`}</Tag>}
+                }}>检测有效性</Button>
+                {checkResult && <Tag color={checkResult.valid ? 'green' : 'red'}>{checkResult.valid ? `有效 ${checkResult.info?.video ? `(${checkResult.info.video.width}x${checkResult.info.video.height})` : ''}` : `${checkResult.error || '无法连接'}`}</Tag>}
               </Space>
               <Form.Item name="autoRetry" label="断流自动重连" valuePropName="checked" tooltip="断流后自动重试拉流">
                 <Switch checkedChildren="开启" unCheckedChildren="关闭" />
@@ -396,10 +396,10 @@ function EpgTab({ roomId }: any) {
     )},
   ];
   return (
-    <Card title="📅 编排播出（EPG 节目表）" className="lp-content-card"
+    <Card title={<Space size={4}><CalendarOutlined />编排播出（EPG 节目表）</Space>} className="lp-content-card"
       extra={<Space>
         <Select value={epgData.loop} style={{ width: 110 }} onChange={async (v) => { await api.epg.set(roomId, { ...epgData, loop: v }); load(); }}
-          options={[{ value: 'none', label: '🔁 不循环' }, { value: 'daily', label: '📅 按天循环' }, { value: 'weekly', label: '📆 按周循环' }, { value: 'monthly', label: '🗓️ 按月循环' }]} />
+          options={[{ value: 'none', label: '不循环' }, { value: 'daily', label: '按天循环' }, { value: 'weekly', label: '按周循环' }, { value: 'monthly', label: '按月循环' }]} />
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingProgram(null); setModalOpen(true); }}>添加节目</Button>
       </Space>}>
       {programs.length === 0 ? (
@@ -500,7 +500,7 @@ function RecordTab({ room, onSave }: any) {
   const rec = room.record;
   const modeLabel: any = { manual: '手动', live: '跟随直播', daily: '按天', weekly: '按周', single: '单次' };
   return (
-    <Card title="💾 录制" className="lp-content-card" extra={rec && <Tag color="orange">{modeLabel[rec.mode] || rec.mode}</Tag>}>
+    <Card title={<Space size={4}><SaveOutlined />录制</Space>} className="lp-content-card" extra={rec && <Tag color="orange">{modeLabel[rec.mode] || rec.mode}</Tag>}>
       {!editing && rec ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -544,7 +544,7 @@ function TranscodeTab({ room, onSave }: any) {
   // 应用预设
   const applyPreset = (p: any) => { form.setFieldsValue(p); };
   return (
-    <Card title="⚙️ 转码（多码率）" className="lp-content-card" extra={tc && <Tag color={tc.active ? 'green' : 'default'}>{tc.resolution} · {tc.vbitrate}kbps</Tag>}>
+    <Card title={<Space size={4}><SettingOutlined />转码（多码率）</Space>} className="lp-content-card" extra={tc && <Tag color={tc.active ? 'green' : 'default'}>{tc.resolution} · {tc.vbitrate}kbps</Tag>}>
       {!editing && tc ? (
         <>
           <Descriptions column={2} size="small" bordered>
@@ -563,7 +563,7 @@ function TranscodeTab({ room, onSave }: any) {
       ) : (
         <Form form={form} layout="vertical" initialValues={tc || { codec: 'libx264', profile: 'main', resolution: '1280x720', vbitrate: 1500, fps: 25, gop: 50, acodec: 'aac', ar: 44100, preset: 'veryfast' }}>
           {/* 预设快选 */}
-          <Form.Item label="📐 质量预设（一键填充）">
+          <Form.Item label="质量预设（一键填充）">
             <Space>
               {TRANSCODE_PRESETS.map((p) => (
                 <Button key={p.name} size="small" onClick={() => applyPreset(p)}>{p.name}</Button>
@@ -660,8 +660,8 @@ function AudioTab({ roomId, stream, audio }: any) {
   const Bar = ({ label, val }: any) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 8 }}>
       <span style={{ width: 60 }}>{label}:</span>
-      <div style={{ width: 300, height: 20, background: '#333', borderRadius: 4, position: 'relative' }}>
-        <div style={{ width: `${Math.max(0, Math.min(100, (val + 40) / 40 * 100))}%`, height: '100%', background: val > -9 ? '#ff4d4f' : val > -23 ? '#52c41a' : '#1677ff', borderRadius: 4, transition: 'width 0.3s' }} />
+      <div style={{ width: 300, height: 20, background: 'var(--lp-border)', borderRadius: 4, position: 'relative' }}>
+        <div style={{ width: `${Math.max(0, Math.min(100, (val + 40) / 40 * 100))}%`, height: '100%', background: val > -9 ? 'var(--lp-danger)' : val > -23 ? 'var(--lp-success)' : 'var(--lp-primary)', borderRadius: 4, transition: 'width 0.3s' }} />
         <span style={{ position: 'absolute', left: 8, top: 1, color: '#fff', fontSize: 12 }}>{val.toFixed(1)} LUFS</span>
       </div>
     </div>
@@ -688,7 +688,7 @@ function AudioTab({ roomId, stream, audio }: any) {
       </Card>
       <Card type="inner" title="实时音频电平表" size="small">
         {levels ? (<><Bar label="瞬时M" val={levels.m} /><Bar label="短期S" val={levels.s} />
-          <div style={{ marginTop: 8, color: '#999', fontSize: 12 }}>标准：-23 LUFS（广电）/ -16（流媒体）｜ 范围 -40~0 LUFS</div></>
+          <div style={{ marginTop: 8, color: 'var(--lp-text-secondary)', fontSize: 12 }}>标准：-23 LUFS（广电）/ -16（流媒体）｜ 范围 -40~0 LUFS</div></>
         ) : <Tag>需房间有活跃流</Tag>}
       </Card>
     </Card>
@@ -732,7 +732,7 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
     catch (e: any) { message.error(e.response?.data?.error || '切换失败'); }
     finally { setLoading(false); }
   };
-  const btnStyle = (t: number): any => ({ width: 120, height: 60, fontSize: 16, border: current === t ? '3px solid #1677ff' : undefined });
+  const btnStyle = (t: number): any => ({ width: 120, height: 60, fontSize: 16, border: current === t ? '3px solid var(--lp-primary)' : undefined });
 
   return (
     <Card title="紧急切播控制台" className="lp-content-card" extra={switcher && <Tag color="processing">输出 {stream}_pgm</Tag>}>
@@ -750,17 +750,17 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
       ) : (
         <>
           {/* 切播按钮组 */}
-          <div style={{ textAlign: 'center', marginBottom: 24, padding: 20, background: '#fafafa', borderRadius: 10 }}>
-            <div style={{ marginBottom: 12, color: '#666', fontSize: 13 }}>当前信号：<Tag color={['green', 'blue', 'red'][current] || 'default'} style={{ fontSize: 14 }}>{['主路', '备路', '垫片'][current] || '未知'}</Tag></div>
+          <div style={{ textAlign: 'center', marginBottom: 24, padding: 20, background: 'var(--lp-bg-soft)', borderRadius: 10 }}>
+            <div style={{ marginBottom: 12, color: 'var(--lp-text-secondary)', fontSize: 13 }}>当前信号：<Tag color={['green', 'blue', 'red'][current] || 'default'} style={{ fontSize: 14 }}>{['主路', '备路', '垫片'][current] || '未知'}</Tag></div>
             <Space size="large">
-              <Button type={current === 0 ? 'primary' : 'default'} style={btnStyle(0)} loading={loading} onClick={() => cut(0)}>🎬 主路</Button>
-              <Button type={current === 1 ? 'primary' : 'default'} style={btnStyle(1)} loading={loading} disabled={!backupUrl && !switcher.backupUrl} onClick={() => cut(1)}>📺 备路</Button>
-              <Button type={current === 2 ? 'primary' : 'default'} style={btnStyle(2)} loading={loading} danger onClick={() => cut(2)}>🚨 垫片</Button>
+              <Button type={current === 0 ? 'primary' : 'default'} style={btnStyle(0)} loading={loading} onClick={() => cut(0)}><VideoCameraOutlined /> 主路</Button>
+              <Button type={current === 1 ? 'primary' : 'default'} style={btnStyle(1)} loading={loading} disabled={!backupUrl && !switcher.backupUrl} onClick={() => cut(1)}><DesktopOutlined /> 备路</Button>
+              <Button type={current === 2 ? 'primary' : 'default'} style={btnStyle(2)} loading={loading} danger onClick={() => cut(2)}><AlertOutlined /> 垫片</Button>
             </Space>
           </div>
 
           {/* 信号源配置（可编辑，改后重启生效） */}
-          <Card type="inner" title="📡 信号源配置" size="small" style={{ marginBottom: 16 }}>
+          <Card type="inner" title={<Space size={4}><ApiOutlined />信号源配置</Space>} size="small" style={{ marginBottom: 16 }}>
             <Form layout="vertical">
               <Form.Item label="主路地址">
                 <Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} onFocus={() => { editingRef.current.main = true; }} onBlur={() => { editingRef.current.main = false; }} placeholder="rtmp://主信号地址" />
@@ -772,7 +772,7 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
                 <Input value={slateText} onChange={(e) => setSlateText(e.target.value)} placeholder="信号中断 SIGNAL LOST" />
               </Form.Item>
               <Form.Item label="自动故障切换">
-                <Switch checked={autoFailover} onChange={setAutoFailover} /> <span style={{ color: '#999', marginLeft: 8 }}>主路断开自动切备路/垫片</span>
+                <Switch checked={autoFailover} onChange={setAutoFailover} /> <span style={{ color: 'var(--lp-text-secondary)', marginLeft: 8 }}>主路断开自动切备路/垫片</span>
               </Form.Item>
               <Button type="primary" loading={loading} onClick={async () => {
                 setLoading(true);

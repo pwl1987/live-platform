@@ -68,25 +68,25 @@ function MainLayout() {
   return (
     <Layout style={{ minHeight: '100vh' }}>
       {/* 侧边栏 - 浅色 */}
-      <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} theme="light" width={180}
-        style={{ overflow: 'auto', height: '100vh', position: 'sticky', top: 0, borderRight: '1px solid var(--lp-card-border)', background: '#fff' }}>
+      <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} theme={dark ? 'dark' : 'light'} width={180}
+        style={{ overflow: 'auto', height: '100vh', position: 'sticky', top: 0, borderRight: '1px solid var(--lp-card-border)', background: 'var(--lp-sider-bg)' }}>
         <div className="lp-logo">
           <ThunderboltOutlined className="lp-logo-icon" />
           {!collapsed && <span className="lp-logo-text">直播中台</span>}
         </div>
-        <Menu mode="inline" theme="light" selectedKeys={[selectedKey]} items={menuItems}
+        <Menu mode="inline" theme={dark ? 'dark' : 'light'} selectedKeys={[selectedKey]} items={menuItems}
           onClick={({ key }) => navigate(key)} style={{ borderRight: 0, fontSize: 13 }} />
       </Sider>
 
       <Layout>
         {/* 顶栏 - 浅色 */}
         <Header style={{ padding: '0 20px', height: 48, lineHeight: '48px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          borderBottom: '1px solid var(--lp-card-border)', position: 'sticky', top: 0, zIndex: 10, background: 'rgba(255,255,255,0.9)', backdropFilter: 'blur(12px)' }}>
+          borderBottom: '1px solid var(--lp-card-border)', position: 'sticky', top: 0, zIndex: 10, background: 'var(--lp-bg-soft)', backdropFilter: 'blur(12px)' }}>
           <span style={{ fontWeight: 600, fontSize: 14 }}>{currentName}</span>
           <Space>
             <Dropdown menu={{ items: [{ key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: logout }] }}>
             <Button type="text" style={{ height: 36 }}>
-              <Avatar size="small" style={{ background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)' }}>管</Avatar>
+              <Avatar size="small" style={{ background: 'linear-gradient(135deg, var(--lp-primary), var(--lp-accent))' }}>管</Avatar>
             </Button>
           </Dropdown>
             <Button type="text" icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={toggleDark} title={dark ? '切换浅色' : '切换暗色'} />
@@ -135,7 +135,7 @@ function ForceChangePassword({ onChanged }: { onChanged: () => void }) {
     }
   };
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: '#f0f2f5' }}>
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: 'var(--lp-bg)' }}>
       <Card style={{ width: 380, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }} title="首次登录需修改密码">
         <Alert type="info" showIcon style={{ marginBottom: 16 }} message="检测到使用初始/弱密码，请先设置新密码后再使用系统。" />
         <Form form={form} layout="vertical">
@@ -168,6 +168,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
+  // 主题切换同步到 <html data-theme>，驱动 index.css 的暗色令牌变体
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
   const init = async () => {
     try {
       const r: any = await api.me();
@@ -194,7 +199,7 @@ export default function App() {
 
   if (loading) return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}><Spin size="large" /></div>;
   // 暗色模式（UX-DR-07）：主题算法由 uiStore.dark 驱动，覆盖全部界面
-  const themeCfg = { algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm, token: { colorPrimary: '#3b82f6' } };
+  const themeCfg = { algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm, token: { colorPrimary: dark ? '#60a5fa' : '#3b82f6', borderRadius: 8 } };
   return (
     <ConfigProvider theme={themeCfg}>
       {!user ? (

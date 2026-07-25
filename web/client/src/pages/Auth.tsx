@@ -22,14 +22,14 @@ export default function Auth() {
 
   return (
     <div style={{ maxWidth: 800, margin: '0 auto' }}>
-      <Card className="lp-content-card" title={<><SafetyOutlined style={{ color: '#4096ff' }} /> 推流鉴权</>}
+      <Card className="lp-content-card" title={<><SafetyOutlined style={{ color: 'var(--lp-primary)' }} /> 推流鉴权</>}
         extra={<Space><Button icon={<ReloadOutlined />} onClick={load}>刷新</Button><Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>保存</Button></Space>}>
         <Form layout="vertical">
           <Form.Item label="鉴权模式">
             <Select value={cfg.publishAuthMode} onChange={(v) => set('publishAuthMode', v)} size="large" options={[
-              { value: 'off', label: '🟢 不鉴权（任何人可推流）' },
-              { value: 'whitelist', label: '🔒 IP 白名单（仅允许指定 IP）' },
-              { value: 'token', label: '🔑 Token 鉴权（推流地址需带 ?token=xxx）' },
+              { value: 'off', label: '不鉴权（任何人可推流）' },
+              { value: 'whitelist', label: 'IP 白名单（仅允许指定 IP）' },
+              { value: 'token', label: 'Token 鉴权（推流地址需带 ?token=xxx）' },
             ]} />
           </Form.Item>
           {cfg.publishAuthMode !== 'off' && (
@@ -38,7 +38,7 @@ export default function Auth() {
                 <Input.TextArea value={(cfg.publishIps || []).join('\n')} onChange={(e) => set('publishIps', e.target.value.split('\n').filter(Boolean))}
                   rows={4} placeholder={'127.0.0.1&#10;10.0.0.0/8&#10;192.168.1.100'} style={{ fontFamily: 'monospace' }} />
               </Form.Item>
-              <Form.Item label="🌐 网宿 CDN 节点 IP 段" tooltip="向网宿索取回源节点 IP，加入后 CDN 可正常回源">
+              <Form.Item label="网宿 CDN 节点 IP 段" tooltip="向网宿索取回源节点 IP，加入后 CDN 可正常回源">
                 <Input.TextArea value={(cfg.wangsuNodes || []).join('\n')} onChange={(e) => set('wangsuNodes', e.target.value.split('\n').filter(Boolean))}
                   rows={3} placeholder={'向网宿索取节点 IP 段&#10;如 1.2.3.0/24'} style={{ fontFamily: 'monospace' }} />
               </Form.Item>
@@ -53,14 +53,14 @@ export default function Auth() {
         </Form>
       </Card>
 
-      <Card className="lp-content-card" title="📥 拉流鉴权" style={{ marginTop: 16 }}
+      <Card className="lp-content-card" title="拉流鉴权" style={{ marginTop: 16 }}
         extra={<Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>保存</Button>}>
         <Form layout="vertical">
           <Form.Item label="鉴权模式">
             <Select value={cfg.playAuthMode} onChange={(v) => set('playAuthMode', v)} size="large" options={[
-              { value: 'off', label: '🟢 不鉴权（任何人可拉流）' },
-              { value: 'whitelist', label: '🔒 IP 白名单' },
-              { value: 'token', label: '🔑 Token 鉴权' },
+              { value: 'off', label: '不鉴权（任何人可拉流）' },
+              { value: 'whitelist', label: 'IP 白名单' },
+              { value: 'token', label: 'Token 鉴权' },
             ]} />
           </Form.Item>
           {cfg.playAuthMode === 'whitelist' && (
@@ -71,7 +71,7 @@ export default function Auth() {
         </Form>
       </Card>
 
-      <Card className="lp-content-card" title="📖 说明" size="small" style={{ marginTop: 16 }}>
+      <Card className="lp-content-card" title="说明" size="small" style={{ marginTop: 16 }}>
         <Divider style={{ margin: '8px 0' }} />
         <p><Tag color="blue">IP 白名单</Tag> 支持 CIDR 网段（如 <code>10.0.0.0/8</code>），仅列表内 IP 可推/拉流</p>
         <p><Tag color="green">Token</Tag> 推/拉流地址需带 <code>?token=xxx</code>，token 匹配才放行</p>

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Card, Button, Row, Col, Tag, Modal, Form, Input, App, Empty, Spin, Popconfirm, Statistic } from 'antd';
+import { Card, Button, Row, Col, Tag, Modal, Form, Input, App, Empty, Spin, Popconfirm, Statistic, Skeleton } from 'antd';
 import { PlusOutlined, ReloadOutlined, VideoCameraOutlined, HomeOutlined, ThunderboltOutlined, FieldTimeOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 
 const STATUS_CFG: any = {
-  pending: { label: '未开始', color: 'default', dot: 'pending', text: '#999' },
-  ready: { label: '预直播', color: 'processing', dot: 'ready', text: '#1677ff' },
-  live: { label: '直播中', color: 'success', dot: 'live', text: '#52c41a' },
-  ended: { label: '已结束', color: 'error', dot: 'ended', text: '#ff4d4f' },
+  pending: { label: '未开始', color: 'default', dot: 'pending', text: 'var(--lp-text-secondary)' },
+  ready: { label: '预直播', color: 'processing', dot: 'ready', text: 'var(--lp-primary)' },
+  live: { label: '直播中', color: 'success', dot: 'live', text: 'var(--lp-success)' },
+  ended: { label: '已结束', color: 'error', dot: 'ended', text: 'var(--lp-danger)' },
 };
 
 export default function Rooms() {
@@ -63,13 +63,13 @@ export default function Rooms() {
           <Card className="lp-stat-card" size="small"><Statistic title="直播间总数" value={stats.total} valueStyle={{ fontSize: 22 }} /></Card>
         </Col>
         <Col xs={12} md={6}>
-          <Card className="lp-stat-card" size="small"><Statistic title="直播中" value={stats.live} valueStyle={{ fontSize: 22, color: '#10b981' }} prefix={<span className="lp-status-dot live" style={{ width: 8, height: 8 }} />} /></Card>
+          <Card className="lp-stat-card" size="small"><Statistic title="直播中" value={stats.live} valueStyle={{ fontSize: 22, color: 'var(--lp-success)' }} prefix={<span className="lp-status-dot live" style={{ width: 8, height: 8 }} />} /></Card>
         </Col>
         <Col xs={12} md={6}>
-          <Card className="lp-stat-card" size="small"><Statistic title="预直播" value={stats.ready} valueStyle={{ fontSize: 22, color: '#3b82f6' }} /></Card>
+          <Card className="lp-stat-card" size="small"><Statistic title="预直播" value={stats.ready} valueStyle={{ fontSize: 22, color: 'var(--lp-primary)' }} /></Card>
         </Col>
         <Col xs={12} md={6}>
-          <Card className="lp-stat-card" size="small"><Statistic title="未开始" value={stats.pending} valueStyle={{ fontSize: 22, color: '#64748b' }} /></Card>
+          <Card className="lp-stat-card" size="small"><Statistic title="未开始" value={stats.pending} valueStyle={{ fontSize: 22, color: 'var(--lp-text-secondary)' }} /></Card>
         </Col>
       </Row>
 
@@ -83,7 +83,7 @@ export default function Rooms() {
       </div>
 
       {/* 直播间卡片 */}
-      {loading ? <div style={{ textAlign: 'center', padding: 80 }}><Spin size="large" /></div> :
+      {loading ? <Card className="lp-content-card"><Skeleton active paragraph={{ rows: 6 }} /></Card> :
        data.length === 0 ? <Card className="lp-content-card"><Empty description="暂无直播间"><Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建第一个直播间</Button></Empty></Card> :
        <Row gutter={[16, 16]}>
         {data.map((r) => {
@@ -96,10 +96,10 @@ export default function Rooms() {
                 onClick={() => navigate(`/rooms/${r.id}`)}
                 actions={[
                   <span key="edit" onClick={(e) => { e.stopPropagation(); openEdit(r); }} style={{ fontSize: 13 }}>编辑</span>,
-                  <Popconfirm key="del" title="⚠ 删除直播间" description={`确定删除「${r.name}」？所有功能将停止，此操作不可撤销`}
+                  <Popconfirm key="del" title="删除直播间" description={`确定删除「${r.name}」？所有功能将停止，此操作不可撤销`}
                     okText="确认删除" okButtonProps={{ danger: true }} cancelText="取消"
                     onConfirm={async (e) => { e?.stopPropagation(); await api.rooms.remove(r.id); message.success('已删除'); load(); }}>
-                    <span style={{ color: '#ff4d4f', fontSize: 13 }} onClick={(e) => e.stopPropagation()}>删除</span>
+                    <span style={{ color: 'var(--lp-danger)', fontSize: 13 }} onClick={(e) => e.stopPropagation()}>删除</span>
                   </Popconfirm>,
                 ]}>
                 {isLive && <span className="lp-live-badge">LIVE</span>}
@@ -108,13 +108,13 @@ export default function Rooms() {
                     <span className={`lp-status-dot ${sc.dot}`} />
                     <span style={{ fontWeight: 600, fontSize: 15, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.name}</span>
                   </div>
-                  <div style={{ fontSize: 12, color: '#999', marginBottom: 10 }}>
+                  <div style={{ fontSize: 12, color: 'var(--lp-text-secondary)', marginBottom: 10 }}>
                     <Tag style={{ fontSize: 11 }}>{r.stream}</Tag>
                   </div>
                   <div style={{ minHeight: 28 }}>
-                    {featureTags(r).length ? featureTags(r) : <span style={{ color: '#ccc', fontSize: 12 }}>未启用功能</span>}
+                    {featureTags(r).length ? featureTags(r) : <span style={{ color: 'var(--lp-text-secondary)', fontSize: 12 }}>未启用功能</span>}
                   </div>
-                  {r.remark && <div style={{ fontSize: 12, color: '#666', marginTop: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.remark}</div>}
+                  {r.remark && <div style={{ fontSize: 12, color: 'var(--lp-text-secondary)', marginTop: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.remark}</div>}
                 </div>
               </Card>
             </Col>

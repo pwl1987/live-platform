@@ -25,9 +25,9 @@ export default function Login({ onOk }: { onOk: () => void }) {
         <div style={{ textAlign: 'center', marginBottom: 32 }}>
           <div style={{
             width: 64, height: 64, margin: '0 auto 16px', borderRadius: 16,
-            background: 'linear-gradient(135deg, #4096ff, #722ed1)',
+            background: 'linear-gradient(135deg, var(--lp-primary), var(--lp-accent))',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 8px 24px rgba(64,150,255,0.4)',
+            boxShadow: '0 8px 24px color-mix(in srgb, var(--lp-primary) 40%, transparent)',
           }}>
             <ThunderboltOutlined style={{ fontSize: 32, color: '#fff' }} />
           </div>
@@ -36,10 +36,10 @@ export default function Login({ onOk }: { onOk: () => void }) {
         </div>
         <Form onFinish={submit} size="large">
           <Form.Item name="password" rules={[{ required: true, message: '请输入密码' }]}>
-            <Input.Password prefix={<LockOutlined style={{ color: '#bbb' }} />} placeholder="管理密码" autoFocus />
+            <Input.Password prefix={<LockOutlined style={{ color: 'var(--lp-text-secondary)' }} />} placeholder="管理密码" autoFocus />
           </Form.Item>
           <Button type="primary" htmlType="submit" block size="large" loading={loading}
-            style={{ height: 48, fontSize: 16, borderRadius: 8, background: 'linear-gradient(135deg, #4096ff, #1677ff)' }}>
+            style={{ height: 48, fontSize: 16, borderRadius: 8, background: 'linear-gradient(135deg, var(--lp-primary), color-mix(in srgb, var(--lp-primary) 70%, #000))' }}>
             登 录
           </Button>
         </Form>

@@ -20,6 +20,14 @@
   --lp-radius-sm: 8px;
   --lp-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03);
   --lp-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.08);
+  /* 语义背景/边框：状态徽标、提示条、功能网格（亮色） */
+  --lp-success-bg: #f0fdf4;
+  --lp-success-border: #bbf7d0;
+  --lp-warning-bg: #fffbeb;
+  --lp-warning-border: #fde68a;
+  --lp-error-bg: #fef2f2;
+  --lp-error-border: #fecaca;
+  --lp-text-faint: #94a3b8;
 }
 
 * { box-sizing: border-box; }
@@ -194,3 +202,41 @@ body {
   color: var(--lp-text-secondary) !important;
 }
 .ant-table-tbody > tr:hover > td { background: var(--lp-primary-light) !important; }
+
+/* ============ 暗色主题变体（data-theme="dark" 由 App 根据主题切换写入） ============ */
+:root[data-theme="dark"] {
+  --lp-bg: #0b1120;
+  --lp-bg-soft: #111827;
+  --lp-card-bg: #111827;
+  --lp-card-border: #1f2937;
+  --lp-sider-bg: #0f172a;
+  --lp-text: #e5e7eb;
+  --lp-text-dim: #cbd5e1;
+  --lp-text-secondary: #94a3b8;
+  --lp-primary: #60a5fa;
+  --lp-primary-light: rgba(96, 165, 250, 0.12);
+  --lp-primary-glow: rgba(96, 165, 250, 0.25);
+  --lp-accent: #a78bfa;
+  --lp-success: #34d399;
+  --lp-warning: #fbbf24;
+  --lp-danger: #f87171;
+  --lp-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --lp-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.6);
+  /* 语义背景/边框（暗色） */
+  --lp-success-bg: #052e16;
+  --lp-success-border: #166534;
+  --lp-warning-bg: #451a03;
+  --lp-warning-border: #92400e;
+  --lp-error-bg: #450a0a;
+  --lp-error-border: #991b1b;
+  --lp-text-faint: #64748b;
+}
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: var(--lp-border); }
+
+/* 焦点可见性（WCAG 2.4.7）：键盘导航时给出清晰焦点环 */
+:focus-visible {
+  outline: 2px solid var(--lp-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+::selection { background: color-mix(in srgb, var(--lp-primary) 25%, transparent); }
