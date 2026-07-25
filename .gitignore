@@ -7,6 +7,8 @@ web/server/node_modules/
 web/client/dist/
 web/client/.vite/
 web/client/coverage/
+web/client/tsconfig*.tsbuildinfo
+web/server/tsconfig*.tsbuildinfo
 
 # ---------- Secrets & environment ----------
 .env
