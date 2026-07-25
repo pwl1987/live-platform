@@ -12,6 +12,7 @@ import routes from './routes/index.js';
 import { auth, csrfProtection, CSRF_COOKIE, issueCsrfToken } from './routes/_shared.js';
 import pinoHttp from 'pino-http';
 import { logger } from './lib/logger.js';
+import { installGracefulShutdown } from './lib/graceful-shutdown.js';
 import { scheduleBackups } from './lib/backup.js';
 import { restoreSwitchers } from './lib/switcher-manager.js';
 import { initPassword } from './lib/password.js';
@@ -201,4 +202,10 @@ server.listen(PORT, '0.0.0.0', () => {
   restoreSwitchers();
   scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
   startRestoreTempReaper(); // 清理残留解压临时目录，防止 inode/磁盘耗尽
+  // 优雅关闭：SIGTERM/SIGINT 时停收新请求→排空在途→清理本实例 lp-* 容器（Epic 2 / 2-3）
+  installGracefulShutdown({
+    server,
+    logger,
+    timeoutMs: parseInt(process.env.SHUTDOWN_TIMEOUT_MS || '15000', 10),
+  });
 });
