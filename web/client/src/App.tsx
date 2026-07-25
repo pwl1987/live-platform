@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Layout, Menu, theme, Button, Avatar, Dropdown, Spin } from 'antd';
 import {
@@ -8,15 +8,18 @@ import {
 } from '@ant-design/icons';
 import api from './api';
 import { useConfigStore } from './stores/configStore';
+import { useAuthStore } from './stores/authStore';
 import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Rooms from './pages/Rooms';
-import RoomDetail from './pages/RoomDetail';
-import Player from './pages/Player';
-import UrlGenerator from './pages/UrlGenerator';
-import Media from './pages/Media';
-import Settings from './pages/Settings';
-import Auth from './pages/Auth';
+
+// 路由懒加载（UX-DR-04）：页面组件按需分割，降低首屏包体
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Rooms = lazy(() => import('./pages/Rooms'));
+const RoomDetail = lazy(() => import('./pages/RoomDetail'));
+const Player = lazy(() => import('./pages/Player'));
+const UrlGenerator = lazy(() => import('./pages/UrlGenerator'));
+const Media = lazy(() => import('./pages/Media'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Auth = lazy(() => import('./pages/Auth'));
 
 const { Header, Sider, Content } = Layout;
 
@@ -104,21 +107,42 @@ function MainLayout() {
 }
 
 export default function App() {
-  const [user, setUser] = useState<any>(null);
+  // 登录态收口到 authStore（AD-17 / UX-DR-05），role 由后端 /api/me 返回，不再前端硬编码
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
+  const setForceChangePwd = useAuthStore((s) => s.setForceChangePwd);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
+  const init = async () => {
+    try {
+      const r: any = await api.me();
+      setUser(r.user); // role 来自后端会话，去除硬编码（UX-DR-05）
+      setForceChangePwd(!!r.user?.mustChangePassword);
+    } catch {
+      /* 未登录 */
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    api
-      .me()
-      .then((r: any) => setUser(r.user))
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
-    // 启动即拉取播放基址配置（AD-17-P1 地址统一收口）
+    init();
+    // 启动即拉取播放/推流基址配置（AD-17-P1 / Story 4.1 地址统一收口）
     useConfigStore.getState().loadConfig();
   }, []);
 
+  // 登录成功后重新拉取会话（含 role），再跳转
+  const onLogin = async () => {
+    await init();
+    navigate('/dashboard');
+  };
+
   if (loading) return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}><Spin size="large" /></div>;
-  if (!user) return <Login onOk={() => { setUser({ role: 'admin' }); navigate('/dashboard'); }} />;
-  return <MainLayout />;
+  if (!user) return <Login onOk={onLogin} />;
+  return (
+    <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}><Spin size="large" /></div>}>
+      <MainLayout />
+    </Suspense>
+  );
 }

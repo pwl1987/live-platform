@@ -44,7 +44,7 @@ export default function Login({ onOk }: { onOk: () => void }) {
           </Button>
         </Form>
         <Typography.Text type="secondary" style={{ display: 'block', textAlign: 'center', marginTop: 16, fontSize: 12 }}>
-          默认密码：admin123
+          首次登录后请尽快修改默认密码
         </Typography.Text>
       </Card>
     </div>

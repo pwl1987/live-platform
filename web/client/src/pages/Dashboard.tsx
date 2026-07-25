@@ -1,6 +1,12 @@
 import { useEffect, useState, useRef } from 'react';
 import { Row, Col, Card, Statistic, Table, Tag, Progress, Alert, Spin } from 'antd';
-import ReactECharts from 'echarts-for-react';
+// 按需引入 echarts，仅注册仪表盘用到的图表与组件，减小包体（UX-DR-03）
+import ReactEChartsCore from 'echarts-for-react/lib/core';
+import * as echarts from 'echarts/core';
+import { LineChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 import api from '../api';
 
 function fmtBytes(b: number) {
@@ -67,7 +73,7 @@ export default function Dashboard() {
                   <div style={{ fontSize: 11, color: 'var(--lp-text-dim)', marginTop: 2 }}>{s.sub}</div>
                 </div>
               </div>
-              {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactECharts option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
+              {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactEChartsCore echarts={echarts} option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
             </Card>
           </Col>
         ))}

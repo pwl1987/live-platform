@@ -145,8 +145,16 @@ function OverviewTab({ room, onAct, onSave }: any) {
             <div style={{ textAlign: 'center', marginBottom: 16 }}>
               {room.status === 'pending' && <Button type="primary" className="lp-control-btn" icon={<CheckCircleOutlined />} onClick={() => onAct('ready')}>准备就绪</Button>}
               {room.status === 'ready' && <Button type="primary" className="lp-control-btn" style={{ background: 'linear-gradient(135deg, #52c41a, #389e0d)', border: 'none' }} icon={<PlayCircleOutlined />} onClick={() => onAct('start')}>启动直播</Button>}
-              {room.status === 'live' && <Button danger className="lp-control-btn" icon={<StopOutlined />} onClick={() => onAct('stop')}>结束直播</Button>}
-              {room.status === 'ended' && <Button className="lp-control-btn" icon={<ReloadOutlined />} onClick={() => onAct('reset')}>重新准备</Button>}
+              {room.status === 'live' && (
+                <Popconfirm title="结束直播？" description="将停止当前播出并清理全部功能" okText="结束" okButtonProps={{ danger: true }} onConfirm={() => onAct('stop')}>
+                  <Button danger className="lp-control-btn" icon={<StopOutlined />}>结束直播</Button>
+                </Popconfirm>
+              )}
+              {room.status === 'ended' && (
+                <Popconfirm title="重新准备？" description="将清空当前房间状态并重置为待准备" okText="重置" onConfirm={() => onAct('reset')}>
+                  <Button className="lp-control-btn" icon={<ReloadOutlined />}>重新准备</Button>
+                </Popconfirm>
+              )}
             </div>
             <div style={{ textAlign: 'center', marginBottom: 20 }}>
               <Button type="text" onClick={() => setSchedOpen(true)}>⏰ 定时播出设置</Button>
@@ -767,7 +775,9 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
             <Descriptions.Item label="节目输出"><Tag color="blue">{stream}_pgm</Tag></Descriptions.Item>
             <Descriptions.Item label="自动切换"><Tag color={switcher.autoFailover ? 'green' : 'default'}>{switcher.autoFailover ? '开启' : '关闭'}</Tag></Descriptions.Item>
           </Descriptions>
-          <Button danger style={{ marginTop: 16 }} loading={loading} onClick={async () => { setLoading(true); try { await api.switcher.stop(roomId); message.success('已停止'); } finally { setLoading(false); } }}>停止切播</Button>
+          <Popconfirm title="停止切播？" description="将停止主备信号切换并切回垫片" okText="停止" okButtonProps={{ danger: true }} onConfirm={async () => { setLoading(true); try { await api.switcher.stop(roomId); message.success('已停止'); } finally { setLoading(false); } }}>
+            <Button danger style={{ marginTop: 16 }} loading={loading}>停止切播</Button>
+          </Popconfirm>
         </>
       )}
     </Card>
