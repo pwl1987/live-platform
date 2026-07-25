@@ -153,4 +153,74 @@ async function listManagedContainers() {
   }
 }
 
-export { createAndStart, removeContainer, inspectContainer, listManagedContainers, pingDocker, PREFIX, buildContainerSpec };
+// 一次性执行（信号质检探针）：运行即退出，ffprobe 结果写入挂载的 /out 目录（宿主机可读）
+// 不设置 unless-stopped，避免探针退出后被重启；输出落盘而非依赖 /wait 端点（docker-socket-proxy 未暴露）
+async function runOnce({ name, cmd, timeoutMs = 30000 }) {
+  if (!PROXY_URL || !docker) {
+    throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。');
+  }
+  const containerName = PREFIX + name;
+  await removeContainer(containerName).catch(() => {});
+
+  const qualityHost = `${process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config'}/runtime/quality`;
+  const body = {
+    Image: PROJECT_IMAGE,
+    Entrypoint: ['/bin/sh', '-c'],
+    Cmd: [cmd],
+    HostConfig: {
+      RestartPolicy: { Name: 'no' },
+      Binds: [
+        `${process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media'}:/media:ro`,
+        `${process.env.HOST_RECORD_PATH || '/home/ubuntu/live-platform/data/record'}:/record`,
+        `${process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config'}:/config:ro`,
+        `${qualityHost}:/out`,
+      ],
+      NetworkMode: NETWORK,
+      CapDrop: ['ALL'],
+      ReadonlyRootfs: true,
+      Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=64m' },
+      Memory: parseMemoryLimit(FFMPEG_MEM_LIMIT, 512 * 1024 * 1024),
+      NanoCpus: Math.round(FFMPEG_CPU_LIMIT * 1e9),
+    },
+    Env: [],
+  };
+
+  let id;
+  try {
+    const createRes = await docker.post(`/containers/create?name=${containerName}`, body);
+    id = createRes.data.Id;
+    await docker.post(`/containers/${id}/start`);
+  } catch (e) {
+    logDockerErr('runOnce create/start', e);
+    throw new Error(`探针容器启动失败: ${e.response?.data ? String(e.response.data).slice(0, 160) : e.message}`);
+  }
+
+  // 轮询等待退出（依赖 docker-socket-proxy 暴露的 inspect 端点）
+  const deadline = Date.now() + timeoutMs;
+  let status = 'running';
+  while (Date.now() < deadline) {
+    try {
+      const ins = await docker.get(`/containers/${containerName}/json`);
+      status = ins.data.State.Status;
+      if (status === 'exited' || status === 'dead') break;
+    } catch {
+      // 容器已被移除或尚未就绪，视为结束
+      status = 'gone';
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  await removeContainer(containerName).catch(() => {});
+  return { status, id };
+}
+
+export {
+  createAndStart,
+  removeContainer,
+  inspectContainer,
+  listManagedContainers,
+  pingDocker,
+  PREFIX,
+  buildContainerSpec,
+  runOnce,
+};

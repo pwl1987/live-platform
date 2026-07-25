@@ -60,6 +60,10 @@ export const api = {
     stop: (id: string) => http.post(`/rooms/${id}/stop`),
     reset: (id: string) => http.post(`/rooms/${id}/reset`),
     checkSource: (url: string) => http.post('/source/check', { url }),
+    quality: {
+      get: (id: string) => http.get(`/rooms/${id}/quality`),
+      run: (id: string) => http.post(`/rooms/${id}/quality/run`),
+    },
   },
   // 角标库
   overlays: {

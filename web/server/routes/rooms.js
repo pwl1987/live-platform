@@ -7,6 +7,7 @@ import { startAudioNormalize, stopAudioNormalize, startAudioMonitor, stopAudioMo
 import { startSwitcher, stopSwitcher, switchTo, getSwitcherState } from '../lib/switcher-manager.js';
 import { epg } from '../lib/epg-manager.js';
 import { scheduleRoom, unscheduleAll } from '../lib/scheduler.js';
+import { runQualityCheck, getReport } from '../lib/quality-checker.js';
 import { auth } from './_shared.js';
 
 const router = Router();
@@ -24,6 +25,24 @@ router.post('/rooms/:id/ready', async (req, res) => { try { res.json(await rooms
 router.post('/rooms/:id/start', async (req, res) => { try { res.json(await rooms.start(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/stop', async (req, res) => { try { res.json(await rooms.stop(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/reset', async (req, res) => { try { res.json(await rooms.reset(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
+
+// 一键信号质检（Story 5-1 / FR-F-11）：在 ffmpeg 容器内跑 ffprobe 并生成结构化报告
+router.get('/rooms/:id/quality', (req, res) => {
+  const r = rooms.get(req.params.id);
+  if (!r) return res.status(404).json({ error: '房间不存在' });
+  const report = getReport(req.params.id);
+  res.json(report || { roomId: req.params.id, overall: 'none' });
+});
+router.post('/rooms/:id/quality/run', async (req, res) => {
+  try {
+    const r = rooms.get(req.params.id);
+    if (!r) return res.status(404).json({ error: '房间不存在' });
+    const report = await runQualityCheck(r);
+    res.json(report);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // 房间功能配置（通配，放最后）
 router.post('/rooms/:id/:feature', (req, res) => {

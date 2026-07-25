@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps } from 'antd';
-import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, SearchOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, SearchOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined, ScanOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
@@ -114,6 +114,20 @@ function OverviewTab({ room, onAct, onSave }: any) {
   const [schedOpen, setSchedOpen] = useState(false);
   useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
   const [schedForm] = Form.useForm();
+  // 信号质检（Story 5-1 / FR-F-11）
+  const [qOpen, setQOpen] = useState(false);
+  const [qLoading, setQLoading] = useState(false);
+  const [qReport, setQReport] = useState<any>(null);
+  const [qError, setQError] = useState<string | null>(null);
+  const runQuality = async () => {
+    setQOpen(true); setQLoading(true); setQError(null);
+    try {
+      const r: any = await api.rooms.quality.run(room.id);
+      setQReport(r);
+    } catch (e: any) {
+      setQError(e.response?.data?.error || '质检失败');
+    } finally { setQLoading(false); }
+  };
   const sm = STATUS_META[room.status] || STATUS_META.pending;
   const liveDuration = room.liveStartedAt ? Math.floor((Date.now() - new Date(room.liveStartedAt).getTime()) / 1000) : 0;
 
@@ -159,7 +173,28 @@ function OverviewTab({ room, onAct, onSave }: any) {
           </Popconfirm>
         )}
         <Button icon={<ScheduleOutlined />} onClick={() => setSchedOpen(true)}>定时播出</Button>
+        <Button icon={<ScanOutlined />} onClick={runQuality} loading={qLoading}>信号质检</Button>
       </div>
+
+      {/* 一键信号质检报告（Story 5-1）*/}
+      <Modal
+        title={<Space size={6}><ScanOutlined />信号质检报告{room.status === 'live' ? <Tag color="red">LIVE</Tag> : null}</Space>}
+        open={qOpen}
+        onCancel={() => setQOpen(false)}
+        footer={[
+          <Button key="rerun" type="primary" icon={<ScanOutlined />} loading={qLoading} onClick={runQuality}>重新检测</Button>,
+          <Button key="close" onClick={() => setQOpen(false)}>关闭</Button>,
+        ]}
+        width={680}
+      >
+        {qLoading ? (
+          <div style={{ textAlign: 'center', padding: 40 }}><Spin tip="正在 ffmpeg 容器内运行 ffprobe…" /></div>
+        ) : qError ? (
+          <Alert type="error" showIcon message="质检失败" description={qError} />
+        ) : qReport ? (
+          <QualityReportView report={qReport} />
+        ) : null}
+      </Modal>
 
       {/* 房间状态步骤条：直观展示四态机 pending→ready→live→ended（UX-DR-06） */}
       <Steps
@@ -233,6 +268,52 @@ function OverviewTab({ room, onAct, onSave }: any) {
           <Form.Item name="stopCron" label="定时结束" tooltip="到点自动结束直播"><CronTimePicker /></Form.Item>
         </Form>
       </Modal>
+    </div>
+  );
+}
+
+// ============ 信号质检报告视图（Story 5-1 / FR-F-11）============
+const Q_STATUS_META: any = {
+  pass: { color: 'green', text: '通过' },
+  warn: { color: 'orange', text: '告警' },
+  fail: { color: 'red', text: '不通过' },
+  none: { color: 'default', text: '未检测' },
+};
+function QualityReportView({ report }: any) {
+  const overall = report.overall || 'none';
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+        <Space>
+          <Tag color={Q_STATUS_META[overall]?.color} style={{ fontSize: 13, padding: '2px 10px' }}>综合：{Q_STATUS_META[overall]?.text}</Tag>
+          {report.score != null && <span style={{ color: 'var(--lp-text-secondary)', fontSize: 13 }}>健康分 {report.score}/100</span>}
+        </Space>
+        {report.checkedAt && <span style={{ color: 'var(--lp-text-dim)', fontSize: 12 }}>检测时间 {new Date(report.checkedAt).toLocaleString()}</span>}
+      </div>
+      {report.url && <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--lp-text-dim)' }}>探测地址：<code>{report.url}</code></div>}
+      <List
+        dataSource={report.checks || []}
+        renderItem={(c: any) => (
+          <List.Item style={{ padding: '10px 0', borderBottom: '1px solid var(--lp-card-border)' }}>
+            <div style={{ width: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Space>
+                  <Tag color={Q_STATUS_META[c.status]?.color}>{Q_STATUS_META[c.status]?.text}</Tag>
+                  <strong>{c.label}</strong>
+                </Space>
+              </div>
+              <div style={{ marginTop: 4, fontSize: 13, color: 'var(--lp-text-secondary)' }}>{c.message}</div>
+              {c.detail && (
+                <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {Object.entries(c.detail).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => (
+                    <Tag key={k} style={{ fontFamily: 'monospace', fontSize: 11 }}>{k}: {String(v)}</Tag>
+                  ))}
+                </div>
+              )}
+            </div>
+          </List.Item>
+        )}
+      />
     </div>
   );
 }
