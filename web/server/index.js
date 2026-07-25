@@ -33,6 +33,7 @@ import { requestIdMiddleware, errorEnvelope, httpStatusFromError } from './lib/e
 import { scheduleUploadHygiene } from './lib/upload-hygiene.js';
 import { startRestoreTempReaper } from './lib/backup-restore.js';
 import { getExt, getUploadConfig } from './lib/upload-validation.js';
+import { applyHlsTuning } from './lib/hls-tuning.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -222,6 +223,7 @@ server.listen(PORT, '0.0.0.0', () => {
   restoreSwitchers();
   scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
   startRestoreTempReaper(); // 清理残留解压临时目录，防止 inode/磁盘耗尽
+  applyHlsTuning(); // Story 3-2：HLS 快速起播，best-effort 应用 HLS_* 旋钮到 ZLM（非阻塞）
   // 优雅关闭：SIGTERM/SIGINT 时停收新请求→排空在途→清理本实例 lp-* 容器（Epic 2 / 2-3）
   installGracefulShutdown({
     server,
