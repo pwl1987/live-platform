@@ -61,55 +61,69 @@ export default function Dashboard() {
     <div>
       {cpuAlert && <Alert type="error" showIcon message={`CPU 使用率过高: ${host.cpu.usage.toFixed(1)}%`} style={{ marginBottom: 12, borderRadius: 8 }} />}
 
-      {/* 统计卡片 - 紧凑四列 + 迷你折线 */}
-      <Row gutter={[12, 12]} style={{ marginBottom: 12 }}>
-        {stats.map((s) => (
-          <Col key={s.title} xs={12} md={6}>
-            <Card className="lp-stat-card" size="small">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <div style={{ color: 'var(--lp-text-dim)', fontSize: 11, marginBottom: 4 }}>{s.title}</div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-                    <span style={{ fontSize: 26, fontWeight: 700, color: s.color }}>{s.value}</span>
-                    <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>{s.suffix}</span>
+      {/* 资源层：主机与容器实时负载 */}
+      <section className="lp-section">
+        <div className="lp-section-title">
+          <span className="lp-section-title__bar" />
+          资源层
+          <span className="lp-section-title__hint">主机与容器实时负载</span>
+        </div>
+        <Row gutter={[12, 12]}>
+          {stats.map((s) => (
+            <Col key={s.title} xs={12} md={6}>
+              <Card className="lp-stat-card" size="small">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div>
+                    <div style={{ color: 'var(--lp-text-dim)', fontSize: 11, marginBottom: 4 }}>{s.title}</div>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
+                      <span style={{ fontSize: 26, fontWeight: 700, color: s.color }}>{s.value}</span>
+                      <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>{s.suffix}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--lp-text-dim)', marginTop: 2 }}>{s.sub}</div>
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--lp-text-dim)', marginTop: 2 }}>{s.sub}</div>
                 </div>
-              </div>
-              {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactEChartsCore key={dark ? 'd' : 'l'} echarts={echarts} option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
+                {s.hist && <div style={{ marginTop: 8, height: 32 }}><ReactEChartsCore key={dark ? 'd' : 'l'} echarts={echarts} option={sparkOption(s.hist, s.color)} style={{ height: 32 }} /></div>}
+              </Card>
+            </Col>
+          ))}
+        </Row>
+      </section>
+
+      {/* 业务层：容器与活跃流明细 */}
+      <section className="lp-section">
+        <div className="lp-section-title">
+          <span className="lp-section-title__bar" />
+          业务层
+          <span className="lp-section-title__hint">容器与活跃流明细</span>
+        </div>
+        <Row gutter={[12, 12]}>
+          <Col xs={24} lg={10}>
+            <Card title="容器资源" size="small" className="lp-content-card">
+              <Table size="small" rowKey="name" pagination={false} dataSource={containers} columns={[
+                { title: '容器', dataIndex: 'name', width: 80, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
+                { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => <span className={`lp-status-dot ${s === 'running' ? 'live' : 'ended'}`} style={{ width: 6, height: 6 }} /> },
+                { title: 'CPU', dataIndex: 'cpuPercent', width: 60, render: (v: number) => <span style={{ fontSize: 12, color: v > 50 ? 'var(--lp-warning)' : 'var(--lp-text)' }}>{v.toFixed(0)}%</span> },
+                { title: '内存', render: (_: any, r: any) => <span style={{ fontSize: 12 }}>{fmtBytes(r.memory)}</span> },
+                { title: '网速', render: (_: any, r: any) => <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>↓{fmtBytes(r.networkRx)}</span> },
+              ]} />
             </Card>
           </Col>
-        ))}
-      </Row>
-
-      {/* 容器 + 活跃流（左右并排，首屏可见） */}
-      <Row gutter={[12, 12]}>
-        <Col xs={24} lg={10}>
-          <Card title="容器资源" size="small" className="lp-content-card">
-            <Table size="small" rowKey="name" pagination={false} dataSource={containers} columns={[
-              { title: '容器', dataIndex: 'name', width: 80, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
-              { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => <span className={`lp-status-dot ${s === 'running' ? 'live' : 'ended'}`} style={{ width: 6, height: 6 }} /> },
-              { title: 'CPU', dataIndex: 'cpuPercent', width: 60, render: (v: number) => <span style={{ fontSize: 12, color: v > 50 ? 'var(--lp-warning)' : 'var(--lp-text)' }}>{v.toFixed(0)}%</span> },
-              { title: '内存', render: (_: any, r: any) => <span style={{ fontSize: 12 }}>{fmtBytes(r.memory)}</span> },
-              { title: '网速', render: (_: any, r: any) => <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>↓{fmtBytes(r.networkRx)}</span> },
-            ]} />
-          </Card>
-        </Col>
-        <Col xs={24} lg={14}>
-          <Card title={`活跃流 (${streams.totalStreams})`} size="small" className="lp-content-card">
-            {streams.totalStreams === 0 ? (
-              <div style={{ textAlign: 'center', padding: 32, color: 'var(--lp-text-dim)', fontSize: 13 }}>暂无活跃流</div>
-            ) : (
-              <Table size="small" rowKey={(r: any) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
-                { title: '流名', dataIndex: 'stream', render: (s: string) => <span style={{ fontWeight: 500 }}>{s}</span> },
-                { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{s}</Tag> },
-                { title: '观看', dataIndex: 'totalReaderCount', width: 60, render: (v: number) => <span style={{ color: v > 0 ? 'var(--lp-success)' : 'var(--lp-text-dim)' }}>{v}</span> },
-                { title: '码率', dataIndex: 'bytesSpeed', width: 80, render: (v: number) => <span style={{ fontSize: 12 }}>{fmtBytes(v)}/s</span> },
-              ]} />
-            )}
-          </Card>
-        </Col>
-      </Row>
+          <Col xs={24} lg={14}>
+            <Card title={`活跃流 (${streams.totalStreams})`} size="small" className="lp-content-card">
+              {streams.totalStreams === 0 ? (
+                <div style={{ textAlign: 'center', padding: 32, color: 'var(--lp-text-dim)', fontSize: 13 }}>暂无活跃流</div>
+              ) : (
+                <Table size="small" rowKey={(r: any) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
+                  { title: '流名', dataIndex: 'stream', render: (s: string) => <span style={{ fontWeight: 500 }}>{s}</span> },
+                  { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{s}</Tag> },
+                  { title: '观看', dataIndex: 'totalReaderCount', width: 60, render: (v: number) => <span style={{ color: v > 0 ? 'var(--lp-success)' : 'var(--lp-text-dim)' }}>{v}</span> },
+                  { title: '码率', dataIndex: 'bytesSpeed', width: 80, render: (v: number) => <span style={{ fontSize: 12 }}>{fmtBytes(v)}/s</span> },
+                ]} />
+              )}
+            </Card>
+          </Col>
+        </Row>
+      </section>
     </div>
   );
 }

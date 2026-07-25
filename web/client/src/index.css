@@ -240,3 +240,182 @@ body {
   border-radius: 4px;
 }
 ::selection { background: color-mix(in srgb, var(--lp-primary) 25%, transparent); }
+
+/* ============================================================
+   中台级布局重构（Story 4-5）：Program 条 / 控制条 / 分区 / 监看墙
+   ============================================================ */
+
+/* ===== 节目条（Program Bar）：全局直播概览 ===== */
+.lp-program-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 16px;
+  background: var(--lp-card-bg);
+  border-bottom: 1px solid var(--lp-card-border);
+  font-size: 13px;
+  color: var(--lp-text-secondary);
+  overflow: hidden;
+}
+.lp-program-bar__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-weight: 600;
+  color: var(--lp-text);
+}
+.lp-program-bar__count .lp-status-dot { margin-right: 0; }
+.lp-program-bar__scroll {
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+.lp-program-bar__track {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 100%;
+  animation: lpTicker 28s linear infinite;
+}
+.lp-program-bar:hover .lp-program-bar__track { animation-play-state: paused; }
+@keyframes lpTicker {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+.lp-program-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--lp-bg-soft);
+  border: 1px solid var(--lp-card-border);
+  color: var(--lp-text);
+  font-size: 12px;
+}
+.lp-program-chip.idle { color: var(--lp-text-dim); }
+
+/* ===== 分区标题（Dashboard 分层 / 区块） ===== */
+.lp-section {
+  margin-bottom: 18px;
+}
+.lp-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lp-text-secondary);
+  letter-spacing: 0.5px;
+}
+.lp-section-title__bar {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--lp-primary), var(--lp-accent));
+}
+.lp-section-title__hint {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--lp-text-dim);
+}
+
+/* ===== 控制条（控制权重翻转：播出主操作置顶醒目） ===== */
+.lp-control-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: var(--lp-card-bg);
+  border: 1px solid var(--lp-card-border);
+  border-radius: var(--lp-radius);
+  box-shadow: var(--lp-shadow);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.lp-control-bar__status {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.lp-control-bar__status .name { font-size: 15px; font-weight: 600; color: var(--lp-text); }
+.lp-control-bar__status .sub { font-size: 12px; color: var(--lp-text-dim); }
+.lp-control-bar__spacer { flex: 1 1 auto; }
+
+/* ===== 监看墙（Monitor Wall）：响应式多房间实时网格 ===== */
+.lp-monitor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.lp-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+.lp-monitor-tile {
+  background: var(--lp-card-bg);
+  border: 1px solid var(--lp-card-border);
+  border-radius: var(--lp-radius);
+  overflow: hidden;
+  box-shadow: var(--lp-shadow);
+  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+}
+.lp-monitor-tile:hover {
+  box-shadow: var(--lp-shadow-hover);
+  border-color: var(--lp-primary-glow);
+}
+.lp-monitor-tile__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--lp-card-border);
+}
+.lp-monitor-tile__head .title { font-size: 13px; font-weight: 600; color: var(--lp-text); flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-monitor-tile__body { position: relative; background: #000; }
+.lp-monitor-tile__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: 16 / 9;
+  color: var(--lp-text-dim);
+  background: var(--lp-bg-soft);
+}
+.lp-monitor-tile__placeholder .big { font-size: 28px; color: var(--lp-text-faint); }
+.lp-monitor-tile__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--lp-card-border);
+}
+.lp-monitor-tile__foot .meta { flex: 1 1 auto; font-size: 12px; color: var(--lp-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== 响应式断点 ===== */
+@media (max-width: 575px) {
+  .lp-control-bar { padding: 12px; }
+  .lp-program-bar { gap: 8px; padding: 0 12px; font-size: 12px; }
+  .lp-monitor-grid { grid-template-columns: 1fr; }
+  .ant-layout-header { padding: 0 12px !important; }
+}
+@media (min-width: 576px) and (max-width: 991px) {
+  .lp-monitor-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+}
+@media (min-width: 1600px) {
+  .lp-monitor-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+}

@@ -5,11 +5,14 @@ import {
   DashboardOutlined, HomeOutlined, FolderOpenOutlined, SettingOutlined,
   LogoutOutlined, ThunderboltOutlined, SafetyOutlined, PlayCircleOutlined,
   LinkOutlined, AuditOutlined, SunOutlined, MoonOutlined,
+  AppstoreOutlined, VideoCameraOutlined, FileImageOutlined,
 } from '@ant-design/icons';
 import api from './api';
 import { useConfigStore } from './stores/configStore';
 import { useAuthStore } from './stores/authStore';
 import { useUiStore } from './stores/uiStore';
+import { useRoomStore } from './stores/roomStore';
+import ProgramBar from './components/ProgramBar';
 import Login from './pages/Login';
 
 // 路由懒加载（UX-DR-04）：页面组件按需分割，降低首屏包体
@@ -22,19 +25,23 @@ const Media = lazy(() => import('./pages/Media'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Auth = lazy(() => import('./pages/Auth'));
 const Audit = lazy(() => import('./pages/Audit'));
+const Monitor = lazy(() => import('./pages/Monitor'));
 
 const { Header, Sider, Content } = Layout;
 
-// 菜单分组（type: 'group' 实现分组标题）
+// 分组导航（Story 4-5）：运营 / 监看 / 资源 / 系统 四组，信息层级清晰
 const menuItems = [
-  { type: 'group' as const, key: 'g-main', label: '播出管理', children: [
+  { type: 'group' as const, key: 'g-ops', label: '运营', children: [
     { key: '/dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
-    { key: '/rooms', icon: <HomeOutlined />, label: '直播间管理' },
+    { key: '/rooms', icon: <AppstoreOutlined />, label: '直播间管理' },
   ]},
-  { type: 'group' as const, key: 'g-tool', label: '工具', children: [
+  { type: 'group' as const, key: 'g-mon', label: '监看', children: [
+    { key: '/monitor', icon: <VideoCameraOutlined />, label: '监看墙' },
+  ]},
+  { type: 'group' as const, key: 'g-tool', label: '资源', children: [
     { key: '/player', icon: <PlayCircleOutlined />, label: '播放器' },
     { key: '/urls', icon: <LinkOutlined />, label: '地址生成器' },
-    { key: '/media', icon: <FolderOpenOutlined />, label: '素材库' },
+    { key: '/media', icon: <FileImageOutlined />, label: '素材库' },
   ]},
   { type: 'group' as const, key: 'g-sys', label: '系统', children: [
     { key: '/auth', icon: <SafetyOutlined />, label: '鉴权配置' },
@@ -44,7 +51,7 @@ const menuItems = [
 ];
 
 const ROUTE_NAMES: any = {
-  '/dashboard': '仪表盘', '/rooms': '直播间管理', '/player': '播放器',
+  '/dashboard': '仪表盘', '/rooms': '直播间管理', '/monitor': '监看墙', '/player': '播放器',
   '/urls': '地址生成器', '/media': '素材库', '/auth': '鉴权配置', '/audit': '审计日志', '/settings': '系统设置',
 };
 
@@ -54,6 +61,26 @@ function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const dark = useUiStore((s) => s.dark);
   const toggleDark = useUiStore((s) => s.toggleDark);
+
+  // 全局房间轮询（Story 4-5）：为节目条 / 监看墙提供实时房间状态，5s 刷新
+  const setRooms = useRoomStore((s) => s.setRooms);
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try {
+        const data: any = await api.rooms.list();
+        if (alive) setRooms(data);
+      } catch {
+        /* 瞬时错误忽略，下次轮询重试 */
+      }
+    };
+    tick();
+    const t = window.setInterval(tick, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [setRooms]);
 
   const logout = async () => {
     await api.logout();
@@ -69,6 +96,7 @@ function MainLayout() {
     <Layout style={{ minHeight: '100vh' }}>
       {/* 侧边栏 - 浅色 */}
       <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} theme={dark ? 'dark' : 'light'} width={180}
+        breakpoint="lg" collapsedWidth={0}
         style={{ overflow: 'auto', height: '100vh', position: 'sticky', top: 0, borderRight: '1px solid var(--lp-card-border)', background: 'var(--lp-sider-bg)' }}>
         <div className="lp-logo">
           <ThunderboltOutlined className="lp-logo-icon" />
@@ -95,11 +123,13 @@ function MainLayout() {
 
         {/* 内容区 */}
         <Content style={{ margin: 12, minHeight: 360 }}>
+          <ProgramBar />
           <div key={location.pathname} className="lp-page-enter">
             <Routes>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/rooms" element={<Rooms />} />
               <Route path="/rooms/:id" element={<RoomDetail />} />
+              <Route path="/monitor" element={<Monitor />} />
               <Route path="/player" element={<Player />} />
               <Route path="/urls" element={<UrlGenerator />} />
               <Route path="/media" element={<Media />} />

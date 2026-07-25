@@ -133,6 +133,34 @@ function OverviewTab({ room, onAct, onSave }: any) {
 
   return (
     <div>
+      {/* 控制权重翻转（Story 4-5）：主播出控制置顶醒目，状态与次级配置弱化 */}
+      <div className="lp-control-bar">
+        <div className="lp-control-bar__status">
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className={`lp-status-dot ${sm.dot}`} style={{ width: 10, height: 10 }} />
+            <span style={{ fontWeight: 600 }}>{sm.label}</span>
+          </span>
+          <span className="sub">
+            {room.app || 'live'}/{room.stream}
+            {room.status === 'live' ? ` · 已播出 ${Math.floor(liveDuration / 60)}分${liveDuration % 60}秒` : ` · ${sm.desc}`}
+          </span>
+        </div>
+        <div className="lp-control-bar__spacer" />
+        {room.status === 'pending' && <Button type="primary" className="lp-control-btn" icon={<CheckCircleOutlined />} onClick={() => onAct('ready')}>准备就绪</Button>}
+        {room.status === 'ready' && <Button type="primary" className="lp-control-btn" style={{ background: 'linear-gradient(135deg, var(--lp-success), color-mix(in srgb, var(--lp-success) 65%, #000))', border: 'none' }} icon={<PlayCircleOutlined />} onClick={() => onAct('start')}>启动直播</Button>}
+        {room.status === 'live' && (
+          <Popconfirm title="结束直播？" description="将停止当前播出并清理全部功能" okText="结束" okButtonProps={{ danger: true }} onConfirm={() => onAct('stop')}>
+            <Button danger className="lp-control-btn" icon={<StopOutlined />}>结束直播</Button>
+          </Popconfirm>
+        )}
+        {room.status === 'ended' && (
+          <Popconfirm title="重新准备？" description="将清空当前房间状态并重置为待准备" okText="重置" onConfirm={() => onAct('reset')}>
+            <Button className="lp-control-btn" icon={<ReloadOutlined />}>重新准备</Button>
+          </Popconfirm>
+        )}
+        <Button icon={<ScheduleOutlined />} onClick={() => setSchedOpen(true)}>定时播出</Button>
+      </div>
+
       {/* 房间状态步骤条：直观展示四态机 pending→ready→live→ended（UX-DR-06） */}
       <Steps
         size="small"
@@ -157,25 +185,7 @@ function OverviewTab({ room, onAct, onSave }: any) {
               <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 8, color: sm.text }}>{sm.label}</span>
               {room.status === 'live' && <div style={{ color: 'var(--lp-text-secondary)', fontSize: 13, marginTop: 4 }}>已播出 {Math.floor(liveDuration/60)}分{liveDuration%60}秒</div>}
             </div>
-            {/* 控制按钮 */}
-            <div style={{ textAlign: 'center', marginBottom: 16 }}>
-              {room.status === 'pending' && <Button type="primary" className="lp-control-btn" icon={<CheckCircleOutlined />} onClick={() => onAct('ready')}>准备就绪</Button>}
-              {room.status === 'ready' && <Button type="primary" className="lp-control-btn" style={{ background: 'linear-gradient(135deg, var(--lp-success), color-mix(in srgb, var(--lp-success) 65%, #000))', border: 'none' }} icon={<PlayCircleOutlined />} onClick={() => onAct('start')}>启动直播</Button>}
-              {room.status === 'live' && (
-                <Popconfirm title="结束直播？" description="将停止当前播出并清理全部功能" okText="结束" okButtonProps={{ danger: true }} onConfirm={() => onAct('stop')}>
-                  <Button danger className="lp-control-btn" icon={<StopOutlined />}>结束直播</Button>
-                </Popconfirm>
-              )}
-              {room.status === 'ended' && (
-                <Popconfirm title="重新准备？" description="将清空当前房间状态并重置为待准备" okText="重置" onConfirm={() => onAct('reset')}>
-                  <Button className="lp-control-btn" icon={<ReloadOutlined />}>重新准备</Button>
-                </Popconfirm>
-              )}
-            </div>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <Button type="text" icon={<ScheduleOutlined />} onClick={() => setSchedOpen(true)}>定时播出设置</Button>
-            </div>
-            {/* 功能状态网格 */}
+            {/* 功能状态网格（主控制已上移顶部控制条） */}
               <div style={{ borderTop: '1px solid var(--lp-card-border)', paddingTop: 16 }}>
               <div style={{ fontSize: 13, color: 'var(--lp-text-secondary)', marginBottom: 10 }}>功能概览</div>
               <Row gutter={[8, 8]}>
