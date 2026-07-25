@@ -150,7 +150,7 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 | hls | `HLS_SEG_NUM` | 3 | 3 | 播放列表窗口切片数 |
 | hls | `HLS_FAST_START` | on | on | 分片 MP4 faststart |
 | hls | `HLS_LOW_LATENCY` | on | on | 低延迟 HLS |
-| cache | `CACHE_ROOMS_TTL` | 5 (s) | 5 | rooms 配置缓存 TTL，0=不缓存 |
+| cache | `CACHE_ROOMS_TTL` | 3 (s) | 3 | rooms 配置缓存 TTL，0=不缓存 |
 | cache | `CACHE_RUNTIME_TTL` | 2 (s) | 2 | runtime 缓存 TTL |
 | cache | `SQLITE_WAL` | on | on | SQLite WAL 模式 |
 | cache | `SQLITE_BUSY_TIMEOUT` | 5000 (ms) | 5000 | busy_timeout |

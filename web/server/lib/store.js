@@ -5,6 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
+import { getTuning } from './tuning.js';
 
 const CONFIG_DIR = process.env.CONFIG_PATH || path.join(process.cwd(), 'config');
 const STORE_DRIVER = (process.env.STORE_DRIVER || 'json').toLowerCase();
@@ -78,6 +79,29 @@ function deleteRuntimeJSONLocal(file) {
   if (fs.existsSync(fp)) try { fs.unlinkSync(fp); } catch { }
 }
 
+// ============ 运行期 TTL 缓存（Story 3-4：热点配置/运行时状态缓存）============
+// 同时覆盖 JSON 与 SQLite 两种后端，对业务透明。写入即失效，保证一致性。
+// 旋钮：CACHE_ROOMS_TTL（配置类，默认 3s）、CACHE_RUNTIME_TTL（运行时类，默认 2s）。
+// TTL=0 时关闭缓存。值允许为 undefined/null（缺失即视为该值）。
+const _cache = new Map(); // key -> { v, exp }
+function cachePeek(key, ttlSec) {
+  if (ttlSec <= 0) return null;
+  const e = _cache.get(key);
+  if (!e) return null;
+  if (e.exp < Date.now()) { _cache.delete(key); return null; }
+  return e.v;
+}
+function cachePut(key, v, ttlSec) {
+  if (ttlSec <= 0) return;
+  _cache.set(key, { v, exp: Date.now() + ttlSec * 1000 });
+}
+function cacheDel(key) { _cache.delete(key); }
+export function cacheClear() { _cache.clear(); }
+
+function tryParse(s) {
+  try { return JSON.parse(s); } catch { return null; }
+}
+
 // ============ SQLite 实现 ============
 let _db = null;
 function sqliteDb() {
@@ -87,16 +111,34 @@ function sqliteDb() {
   const dir = path.dirname(SQLITE_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   _db = new DatabaseSync(SQLITE_PATH);
-  _db.exec('PRAGMA journal_mode = WAL');
-  _db.exec('PRAGMA synchronous = NORMAL');
+  // Story 3-4：PRAGMA 由调参命名空间驱动，支持 WAL / 同步级别 / busy_timeout 调优
+  const c = getTuning().cache;
+  _db.exec(`PRAGMA journal_mode = ${c.SQLITE_WAL ? 'WAL' : 'DELETE'}`);
+  _db.exec(`PRAGMA synchronous = ${c.SQLITE_SYNCHRONOUS}`); // 0/OFF,1/NORMAL,2/FULL
+  _db.exec(`PRAGMA busy_timeout = ${c.SQLITE_BUSY_TIMEOUT}`); // 并发写等待（ms）
   _db.exec(`CREATE TABLE IF NOT EXISTS kv_store (
     name TEXT PRIMARY KEY, data TEXT NOT NULL, mtime INTEGER NOT NULL
   )`);
   _db.exec(`CREATE TABLE IF NOT EXISTS runtime_kv (
     name TEXT PRIMARY KEY, data TEXT NOT NULL, mtime INTEGER NOT NULL
   )`);
-  console.log(`[store] SQLite ready: ${SQLITE_PATH}`);
+  console.log(`[store] SQLite ready: ${SQLITE_PATH} mode=${c.SQLITE_WAL ? 'WAL' : 'DELETE'} sync=${c.SQLITE_SYNCHRONOUS} busy=${c.SQLITE_BUSY_TIMEOUT}`);
   return _db;
+}
+
+// 测试/运维可见的当前连接 PRAGMA 设置
+export function getSqlitePragmas() {
+  if (!_db) return null;
+  const c = getTuning().cache;
+  const row = (p) => _db.prepare(`PRAGMA ${p}`).get();
+  const jm = row('journal_mode');
+  const sy = row('synchronous');
+  const bt = row('busy_timeout');
+  return {
+    journal_mode: jm ? jm.journal_mode : (c.SQLITE_WAL ? 'wal' : 'delete'),
+    synchronous: sy ? sy.synchronous : c.SQLITE_SYNCHRONOUS,
+    busy_timeout: bt ? bt.timeout : c.SQLITE_BUSY_TIMEOUT,
+  };
 }
 
 // 归一化 key：JSON 模式下用 xxx.json；SQLite 模式下用 xxx（去掉后缀）
@@ -130,6 +172,7 @@ if (useSqlite) console.log(`[store] driver=sqlite path=${SQLITE_PATH}`);
 else console.log(`[store] driver=json dir=${CONFIG_DIR}`);
 
 export function writeJSON(file, data) {
+  cacheDel(`j:${normKey(file)}`);
   if (useSqlite) {
     const d = sqliteDb();
     d.prepare(`INSERT INTO kv_store (name, data, mtime) VALUES (?, ?, ?)
@@ -140,12 +183,19 @@ export function writeJSON(file, data) {
   return writeJSONLocal(file, data);
 }
 export function readJSON(file) {
+  const ttl = getTuning().cache.CACHE_ROOMS_TTL;
+  const ck = `j:${normKey(file)}`;
+  const c = cachePeek(ck, ttl);
+  if (c !== null) return c;
+  let v;
   if (useSqlite) {
     const row = readSQLiteKey(normKey(file));
-    if (!row) return undefined;
-    try { return JSON.parse(row.data); } catch { return null; }
+    v = row ? tryParse(row.data) : undefined;
+  } else {
+    v = readJSONLocal(file);
   }
-  return readJSONLocal(file);
+  cachePut(ck, v, ttl);
+  return v;
 }
 export function ensureStore(file, defaultValue) {
   if (useSqlite) {
@@ -155,7 +205,7 @@ export function ensureStore(file, defaultValue) {
   }
   if (!fs.existsSync(CONFIG_DIR)) fs.mkdirSync(CONFIG_DIR, { recursive: true });
   const fp = path.join(CONFIG_DIR, file);
-  if (!fs.existsSync(fp)) { writeJSONLocal(file, defaultValue); return defaultValue; }
+  if (!fs.existsSync(fp)) { writeJSON(file, defaultValue); return defaultValue; }
   return readJSONLocal(file);
 }
 export function createCrudStore(file, initial = []) {
@@ -191,14 +241,22 @@ export function createCrudStore(file, initial = []) {
   };
 }
 export function readRuntimeJSON(file) {
+  const ttl = getTuning().cache.CACHE_RUNTIME_TTL;
+  const ck = `r:${file}`;
+  const c = cachePeek(ck, ttl);
+  if (c !== null) return c;
+  let v;
   if (useSqlite) {
     const row = sqliteDb().prepare('SELECT data FROM runtime_kv WHERE name=?').get(file);
-    if (!row) return null;
-    try { return JSON.parse(row.data); } catch { return null; }
+    v = row ? tryParse(row.data) : null;
+  } else {
+    v = readRuntimeJSONLocal(file);
   }
-  return readRuntimeJSONLocal(file);
+  cachePut(ck, v, ttl);
+  return v;
 }
 export function writeRuntimeJSON(file, data) {
+  cacheDel(`r:${file}`);
   if (useSqlite) {
     sqliteDb().prepare(`INSERT INTO runtime_kv (name, data, mtime) VALUES (?, ?, ?)
                         ON CONFLICT(name) DO UPDATE SET data=excluded.data, mtime=excluded.mtime`)
