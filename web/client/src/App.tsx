@@ -7,6 +7,7 @@ import {
   LinkOutlined,
 } from '@ant-design/icons';
 import api from './api';
+import { useConfigStore } from './stores/configStore';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Rooms from './pages/Rooms';
@@ -108,10 +109,13 @@ export default function App() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    api.me()
+    api
+      .me()
       .then((r: any) => setUser(r.user))
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
+    // 启动即拉取播放基址配置（AD-17-P1 地址统一收口）
+    useConfigStore.getState().loadConfig();
   }, []);
 
   if (loading) return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}><Spin size="large" /></div>;

@@ -1,9 +1,12 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col } from 'antd';
 import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
+import UnifiedPlayer from '../components/Player/UnifiedPlayer';
+import { useConfigStore, resolvePlayBase } from '../stores/configStore';
+import { useRoomStore } from '../stores/roomStore';
 
 const STATUS_META: any = {
   pending: { label: '未开始', color: 'default', dot: 'pending', text: '#64748b', desc: '房间已创建，等待配置就绪' },
@@ -16,7 +19,10 @@ export default function RoomDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { message } = App.useApp();
-  const [room, setRoom] = useState<any>(null);
+  // 房间状态收口到 roomStore（AD-17-P3）：页面级状态不再用 prop 透传，轮询用 applyRoomPatch 跳过编辑中字段
+  const room = useRoomStore((s) => s.current);
+  const setRoom = useRoomStore((s) => s.setCurrent);
+  const applyRoomPatch = useRoomStore((s) => s.applyRoomPatch);
   const [media, setMedia] = useState<any>({});
   const [overlayList, setOverlayList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,7 +36,7 @@ export default function RoomDetail() {
         setRoom(r); setMedia(m); setOverlayList(o);
       } else {
         const r: any = await api.rooms.get(id!);
-        setRoom(r);
+        applyRoomPatch(r); // 轮询增量合并，跳过正在编辑的字段（修复 F-06 轮询覆盖输入）
       }
     } catch (e: any) {
       // 仅在房间确实不存在（404）时跳转，其他错误（如网络抖动）不跳转
@@ -95,8 +101,14 @@ export default function RoomDetail() {
 // ============ 概览：状态按钮 + 播放器 + 定时 ============
 function OverviewTab({ room, onAct, onSave }: any) {
   const ip = window.location.hostname;
-  const flv = `http://${ip}:8092/live/${room.stream}.flv`;
+  const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
+  const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
+  const addEditingField = useRoomStore((s) => s.addEditingField);
+  const removeEditingField = useRoomStore((s) => s.removeEditingField);
+  const playBase = resolvePlayBase({ playBaseUrl, zlmHttpPort });
+  const flv = `${playBase}/live/${room.stream}.flv`;
   const [schedOpen, setSchedOpen] = useState(false);
+  useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
   const [schedForm] = Form.useForm();
   const sm = STATUS_META[room.status] || STATUS_META.pending;
   const liveDuration = room.liveStartedAt ? Math.floor((Date.now() - new Date(room.liveStartedAt).getTime()) / 1000) : 0;
@@ -164,7 +176,7 @@ function OverviewTab({ room, onAct, onSave }: any) {
           <Card title="实时画面预览" className="lp-content-card" styles={{ body: { padding: 0 } }}
             extra={room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{sm.label}</Tag>}>
             <div style={{ borderRadius: '0 0 10px 10px', overflow: 'hidden' }}>
-              <LivePlayer url={flv} />
+              <UnifiedPlayer request={{ app: 'live', stream: room.stream, proto: 'http-flv' }} />
             </div>
           </Card>
         </Col>
@@ -175,7 +187,7 @@ function OverviewTab({ room, onAct, onSave }: any) {
         <Descriptions column={1} size="small">
           <Descriptions.Item label="RTMP 推流"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>rtmp://{ip}:1935/live/{room.stream}</code></Descriptions.Item>
           <Descriptions.Item label="HTTP-FLV"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{flv}</code></Descriptions.Item>
-          <Descriptions.Item label="HLS"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>http://{ip}:8092/live/{room.stream}/hls.m3u8</code></Descriptions.Item>
+          <Descriptions.Item label="HLS"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{`${playBase}/live/${room.stream}/hls.m3u8`}</code></Descriptions.Item>
         </Descriptions>
       </Card>
 
@@ -190,54 +202,14 @@ function OverviewTab({ room, onAct, onSave }: any) {
   );
 }
 
-// 实时播放器（HTTP-FLV）+ 超时检测
-function LivePlayer({ url }: any) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const playerRef = useRef<any>(null);
-  const [status, setStatus] = useState<'loading' | 'playing' | 'noSignal'>('loading');
-
-  useEffect(() => {
-    let cancelled = false;
-    setStatus('loading');
-    // 8秒无数据判定为无信号
-    const watchdog = setTimeout(() => { if (!cancelled) setStatus((s) => s === 'loading' ? 'noSignal' : s); }, 8000);
-    import('flv.js').then((mod) => {
-      if (cancelled || !ref.current) return;
-      const flv = mod.default;
-      if (flv.isSupported()) {
-        playerRef.current = flv.createPlayer({ type: 'flv', isLive: true, url });
-        playerRef.current.on('statistics', () => { if (!cancelled) setStatus('playing'); });
-        playerRef.current.attachMediaElement(ref.current);
-        playerRef.current.load();
-        playerRef.current.play().then(() => { if (!cancelled) setStatus('playing'); }).catch(() => {});
-      }
-    });
-    return () => { cancelled = true; clearTimeout(watchdog); if (playerRef.current) { try { playerRef.current.destroy(); } catch {} } };
-  }, [url]);
-
-  return (
-    <div className="lp-video-wrap">
-      {status === 'noSignal' && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#666', zIndex: 5 }}>
-          <div style={{ fontSize: 48, marginBottom: 12, opacity: 0.3 }}>📡</div>
-          <div style={{ color: '#999' }}>暂无视频信号</div>
-          <div style={{ color: '#666', fontSize: 12, marginTop: 4 }}>请前往「内容源」配置推拉流地址</div>
-        </div>
-      )}
-      {status === 'loading' && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5 }}>
-          <Spin tip="连接中..." />
-        </div>
-      )}
-      <video ref={ref} controls autoPlay muted style={{ opacity: status === 'playing' ? 1 : 0 }} />
-    </div>
-  );
-}
-
 // ============ 内容源（双模式 + 检测 + 复制）============
 function SourceTab({ room, onSave }: any) {
   const { message } = App.useApp();
+  const addEditingField = useRoomStore((s) => s.addEditingField);
+  const removeEditingField = useRoomStore((s) => s.removeEditingField);
   const [editing, setEditing] = useState(!room.source);
+  // 编辑 source 时登记字段，轮询合并（applyRoomPatch）跳过，避免覆盖正在输入的内容（AD-17-P3 / F-06）
+  useEffect(() => { if (editing) addEditingField('source'); else removeEditingField('source'); }, [editing, addEditingField, removeEditingField]);
   const [form] = Form.useForm();
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<any>(null);
