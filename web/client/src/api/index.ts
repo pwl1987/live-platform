@@ -36,7 +36,12 @@ export const api = {
   dashboard: () => http.get('/dashboard'),
   health: () => http.get('/health'),
   streams: () => http.get('/streams'),
-  auth: { get: () => http.get('/auth'), update: (d: any) => http.put('/auth', d) },
+  auth: { get: () => http.get('/auth'), update: (d: any) => http.put('/auth', d), changePassword: (newPwd: string) => http.post('/change-password', { newPassword: newPwd }) },
+  // 审计日志（F-08）
+  audit: {
+    list: (params: any = {}) => http.get('/audit', { params }),
+    clear: (before?: string) => http.post('/audit/clear', { before }),
+  },
   urls: (a: string, s: string, t?: string) => http.get('/urls', { params: { app: a, stream: s, token: t } }),
   media: {
     list: (t = 'all') => http.get('/media', { params: { type: t } }),

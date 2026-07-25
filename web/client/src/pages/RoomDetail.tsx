@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col } from 'antd';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps } from 'antd';
 import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
@@ -18,7 +18,10 @@ const STATUS_META: any = {
 export default function RoomDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { message } = App.useApp();
+  // Tab 深链（UX-DR-06）：当前 tab 由 URL ?tab= 决定，刷新/分享可定位
+  const activeTab = searchParams.get('tab') || 'overview';
   // 房间状态收口到 roomStore（AD-17-P3）：页面级状态不再用 prop 透传，轮询用 applyRoomPatch 跳过编辑中字段
   const room = useRoomStore((s) => s.current);
   const setRoom = useRoomStore((s) => s.setCurrent);
@@ -81,7 +84,7 @@ export default function RoomDetail() {
       <Alert type={room.status === 'live' ? 'success' : room.status === 'ready' ? 'info' : room.status === 'ended' ? 'warning' : 'info'}
         showIcon message={sm.desc} style={{ marginBottom: 12, borderRadius: 8 }} />
 
-      <Tabs defaultActiveKey="overview" items={[
+      <Tabs activeKey={activeTab} onChange={(key) => setSearchParams({ tab: key }, { replace: true })} items={[
         { key: 'overview', label: '概览', children: <OverviewTab room={room} onAct={act} onSave={saveFeature} /> },
         { key: 'source', label: '内容源', children: <SourceTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'filler', label: '垫片', children: <FillerTab room={room} media={media} onSave={saveFeature} /> },
@@ -130,6 +133,19 @@ function OverviewTab({ room, onAct, onSave }: any) {
 
   return (
     <div>
+      {/* 房间状态步骤条：直观展示四态机 pending→ready→live→ended（UX-DR-06） */}
+      <Steps
+        size="small"
+        current={['pending', 'ready', 'live', 'ended'].indexOf(room.status)}
+        status={room.status === 'ended' ? 'error' : 'process'}
+        items={[
+          { title: '未开始' },
+          { title: '预直播' },
+          { title: '直播中' },
+          { title: '已结束' },
+        ]}
+        style={{ marginBottom: 16 }}
+      />
       {/* 播出控制台 + 预览（左右布局） */}
       <Row gutter={16} style={{ marginBottom: 16 }}>
         {/* 左：控制台 */}
