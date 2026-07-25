@@ -1,7 +1,7 @@
 // 鉴权管理 - 白名单（推流IP）+ token + 网宿CDN节点
 // 被 hook-handler 调用，在 on_publish/on_play 时校验
 import { createHash } from 'crypto';
-import { ensureStore, readJSON, writeJSON } from './store.js';
+import { ensureStore, writeJSON } from './store.js';
 
 const DEFAULT_WHITELIST = {
   publishIps: ['127.0.0.1', '::1'], // 允许推流的 IP/CIDR

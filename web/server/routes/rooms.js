@@ -107,11 +107,11 @@ router.get('/rooms/:id/audio/monitor', (req, res) => {
     room.stream,
     (level) => {
       try { res.write(`event: level\ndata: ${JSON.stringify({ type: 'level', ...level })}\n\n`); }
-      catch (e) { /* 连接已关闭 */ }
+      catch { /* 连接已关闭 */ }
     },
     (status) => {
       try { res.write(`event: status\ndata: ${JSON.stringify({ type: 'status', ...status })}\n\n`); }
-      catch (e) { /* 连接已关闭 */ }
+      catch { /* 连接已关闭 */ }
     },
   );
   req.on('close', () => { stopAudioMonitor(room.stream); });

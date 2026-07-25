@@ -30,22 +30,6 @@ export function buildAudioFilter(cfg) {
   }
 }
 
-// 检查流是否存在（ZLM getMediaList）
-async function checkStreamExists(stream) {
-  try {
-    const { default: axios } = await import('axios');
-    const zlmHost = process.env.ZLM_HOST || 'zlm';
-    const zlmPort = process.env.ZLM_API_PORT || '80';
-    const secret = process.env.ZLM_SECRET || '';
-    const resp = await axios.post(`http://${zlmHost}:${zlmPort}/index/api/getMediaList?secret=${secret}`,
-      {}, { timeout: 3000 });
-    const streams = resp.data?.data || [];
-    return streams.some((s) => s.app === 'live' && s.stream === stream && s.alive_ms > 0);
-  } catch {
-    return null; // 探测失败时返回 null（不阻塞）
-  }
-}
-
 // 启动音频归一化（独立 ffmpeg 容器，拉源流→归一化→推回新流名）
 export async function startAudioNormalize(roomStream, cfg) {
   const filter = buildAudioFilter(cfg);

@@ -41,7 +41,7 @@ function buildMediaApp(mediaDir) {
     if (!result.ok) return res.status(result.status).json(errorEnvelope(result.status, result.reason, req));
     res.json({ ok: true, stored: result.stored, path: result.path, size: result.size });
   });
-  app.use((err, req, res, next) => {
+  app.use((err, req, res, _next) => {
     const s = httpStatusFromError(err);
     res.status(s).json(errorEnvelope(s, err.message, req));
   });
@@ -71,7 +71,7 @@ function buildBackupApp(bkDir) {
     if (!result.ok) return res.status(400).json(errorEnvelope(400, result.reason, req));
     res.json({ ok: true, entries: result.entries.length });
   });
-  app.use((err, req, res, next) => {
+  app.use((err, req, res, _next) => {
     const s = httpStatusFromError(err);
     res.status(s).json(errorEnvelope(s, err.message, req));
   });

@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getExt, safeStoredName, validateMagic, getUploadConfig } from './upload-validation.js';
-import { diskUsageRatio, isOverWatermark } from './upload-hygiene.js';
+import { isOverWatermark } from './upload-hygiene.js';
 
 // 服务端强制枚举落盘子目录，防止客户端 type 落入 overlays 等敏感静态目录
 const VALID_SUB = new Set(['image', 'video', 'overlay', 'batch', 'misc']);

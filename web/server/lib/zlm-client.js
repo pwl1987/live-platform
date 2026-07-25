@@ -19,7 +19,7 @@ if (!ZLM_SECRET) {
     const m = ini.match(/^secret=(.+)$/m);
     if (m) ZLM_SECRET = m[1].trim();
     console.log(`[zlm-client] 从配置文件读取 secret: ${ZLM_SECRET.slice(0, 8)}...`);
-  } catch (e) {
+  } catch {
     console.warn('[zlm-client] 无法读取 ZLM 配置文件, 使用环境变量 secret');
   }
 }
@@ -31,20 +31,6 @@ async function get(api, params = {}) {
     timeout: 8000,
   });
   // ZLM 返回 { code: 0, data: ... } 或 { code: 非0, msg: ... }
-  if (res.data && res.data.code !== 0) {
-    const err = new Error(`ZLM ${api} 失败: ${res.data.msg || JSON.stringify(res.data)}`);
-    err.zlmCode = res.data.code;
-    throw err;
-  }
-  return res.data;
-}
-
-// 统一的 POST 调用
-async function post(api, params = {}) {
-  const res = await axios.post(`${BASE}/${api}`, null, {
-    params: { secret: ZLM_SECRET, ...params },
-    timeout: 8000,
-  });
   if (res.data && res.data.code !== 0) {
     const err = new Error(`ZLM ${api} 失败: ${res.data.msg || JSON.stringify(res.data)}`);
     err.zlmCode = res.data.code;

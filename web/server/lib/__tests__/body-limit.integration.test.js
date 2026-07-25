@@ -16,7 +16,7 @@ function buildApp() {
   const up = multer({ storage: multer.memoryStorage(), fileFilter: makeFileFilter(MEDIA_ALLOWED_EXT) });
   app.post('/api/upload', up.single('file'), (req, res) => res.json({ ok: true, name: req.file?.originalname }));
   // 全局错误处理（与 index.js 一致）
-  app.use((err, req, res, next) => {
+  app.use((err, req, res, _next) => {
     const status = httpStatusFromError(err);
     res.status(status).json(errorEnvelope(status, err.message || 'Internal Server Error', req));
   });

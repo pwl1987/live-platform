@@ -51,6 +51,6 @@ export const forwards = {
 
 async function stopForward(f) {
   for (const pk of (f.proxyKeys || [])) {
-    try { await zlm.delStreamPusherProxy(pk.key); } catch (e) { /* 忽略 */ }
+    try { await zlm.delStreamPusherProxy(pk.key); } catch { /* 忽略 */ }
   }
 }

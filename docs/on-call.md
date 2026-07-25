@@ -25,6 +25,8 @@ kubectl logs deploy/live-web | grep '"level":50\|"level":40'
 kubectl logs deploy/live-web | grep '\[shutdown\]'
 ```
 
+> **生产落盘采集（Epic 2 收尾 B3）**：设 `LOG_FILE`（如 `/app/data/logs/web.log`）后，日志经 `pino/file` 写入宿主机挂载卷，可由 filebeat/fluentd 采集；与 stdout JSON 并行，字段（`reqId`/`level`）完全一致，查询范式同上。`LOG_FILE` 未设时仅 stdout。Epic 3 启动前建议以 `/api/monitor` 指标 + 落盘日志建立性能基线（码率/首屏/延迟），命名约定 `perf.<scope>.<metric>`。
+
 ## 2. 告警阈值建议（参考）
 
 | 指标 | 告警 | 严重 | 动作 |
@@ -108,6 +110,14 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 | **签名校验不过但确认包可信** | 临时 `BACKUP_ALLOW_UNSIGNED_IMPORT=true`（见 4） | 应急逃生阀，导入完成后必须关回，且需人工确认包完整性（如比对 sha256 与离线留痕）。 |
 
 > 红线：**私钥 `*.pem` 不得进入备份包本身**（会被 `KEYFILE_PROTECTED` 拒绝），且不得落到 web 容器可写路径。`config/backup-public.pem` 是公钥，可随部署分发。
+
+### 5.5 媒体文件完整性复核（Epic 1 收尾 B4 / 1-6b）
+
+媒体文件经 `GET /media/<type>/<file>` 静态路由对外取用；路由**仅放行上传白名单扩展名**（`getUploadConfig().mediaExt`，与上传校验一致），其余返回 `403`，响应带 `X-Content-Type-Options: nosniff`。SPA fallback 已排除 `/media`，缺文件返回 `404`（不回 SPA index.html）。
+
+- **落盘二次签名复核**：`GET /api/media/verify` 调用 `scanMediaThreats`，遍历 `videos/images/overlays/batch/misc` 子目录，依次做【扩展名白名单 + 魔术字节复核】；命中可执行伪装（ELF/PE 伪装的 `.mp4`、`.sh` 等）即记为 `threat`。
+  - 仅报告：`curl -b cj localhost:3000/api/media/verify` → `{ ok, scanned, threats:[...] }`
+  - 隔离处置：`curl -b cj 'localhost:3000/api/media/verify?quarantine=1'` → 命中项移至 `<media>/<type>/.quarantine/`
 
 ## 6. 值班检查清单（每班）
 

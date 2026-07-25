@@ -5,6 +5,7 @@ import fs from 'fs';
 import { processMediaUpload } from './media-upload.js';
 import { diskUsageRatio } from '../lib/upload-hygiene.js';
 import { errorEnvelope } from '../lib/error-envelope.js';
+import { scanMediaThreats } from '../lib/media-scan.js';
 import { auth, upload, MEDIA_DIR, uploadDenyMessage, auditUpload } from './_shared.js';
 
 const router = Router();
@@ -40,6 +41,14 @@ router.get('/media', (req, res) => {
     });
   }
   res.json(result);
+});
+
+// 落盘素材威胁复核（B4 / deferred 1-6b）：扫描 MEDIA_DIR 存量文件，检测绕过上传卫生的
+// 可执行/伪装恶意文件（如经备份恢复落入）。quarantine=1 时自动移入 .quarantine/。
+router.get('/media/verify', async (req, res) => {
+  const quarantine = req.query.quarantine === '1';
+  const result = await scanMediaThreats(MEDIA_DIR, { quarantine });
+  res.json({ ok: true, quarantined: quarantine, ...result });
 });
 
 export default router;

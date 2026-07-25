@@ -13,7 +13,7 @@ function checkStreamAllowed(stream) {
 }
 
 export function handleOnPublish(req, res) {
-  const { app, stream, ip, param } = req.body || {};
+  const { stream, ip, param } = req.body || {};
   // 先查房间状态
   const statusCheck = checkStreamAllowed(stream);
   if (statusCheck.code !== 0) {
@@ -27,7 +27,7 @@ export function handleOnPublish(req, res) {
 }
 
 export function handleOnPlay(req, res) {
-  const { app, stream, ip, param } = req.body || {};
+  const { stream, ip, param } = req.body || {};
   const statusCheck = checkStreamAllowed(stream);
   if (statusCheck.code !== 0) {
     console.log(`[hook] on_play 拒绝(状态) ${stream}: ${statusCheck.msg}`);

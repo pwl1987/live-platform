@@ -67,7 +67,7 @@ router.post('/backup/import', backupUpload.fields([{ name: 'file', maxCount: 1 }
     head = Buffer.alloc(512);
     fs.readSync(fd, head, 0, 512, 0);
     fs.closeSync(fd);
-  } catch (e) {
+  } catch {
     safeUnlink(f.path);
     return res.status(400).json(errorEnvelope(400, '无法读取上传文件', req));
   }

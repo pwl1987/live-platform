@@ -34,11 +34,6 @@ export function getHostStats() {
   const freeMem = os.freemem();
   const usedMem = totalMem - freeMem;
   // 磁盘
-  let disk = { total: 0, used: 0, available: 0 };
-  try {
-    const df = fs.readFileSync('/proc/mounts', 'utf-8');
-    // 简单返回根分区，用 statvfs 不如直接 spawn df；这里用近似
-  } catch {}
   return {
     hostname: os.hostname(),
     uptime: os.uptime(),

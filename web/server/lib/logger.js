@@ -29,6 +29,14 @@ export function createLogger(opts = {}) {
       remove: false,
     },
   };
+  // B3：可选将结构化日志落盘到文件（LOG_FILE），便于日志采集/告警接入。
+  // Docker 默认已采集 stdout；设置 LOG_FILE 后可被 filebeat/fluentd 等采集。
+  // 测试注入 stream 时走同步 destination，不挂 transport。
+  const file = process.env.LOG_FILE;
+  if (file && file.trim() && !opts.stream) {
+    cfg.transport = { target: 'pino/file', options: { destination: file.trim(), mkdir: true } };
+    return pino(cfg);
+  }
   // 测试可注入 destination（pino Destination）以同步捕获输出；
   // 注意：pino 对 Destination 作为位置参数才能正确识别（与 pino(opts, dest) 一致）。
   if (opts.stream) return pino(cfg, opts.stream);

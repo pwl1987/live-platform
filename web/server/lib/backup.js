@@ -10,7 +10,6 @@ import { signBackupFile } from './backup-restore.js';
 const CONFIG_DIR = process.env.CONFIG_PATH || '/app/config';        // 容器内业务配置
 const MEDIA_DIR = process.env.MEDIA_PATH || '/app/media';           // 容器内素材库
 const RECORD_DIR = process.env.RECORD_PATH || '/app/data/record';   // 容器内录制
-const ZLM_CONF = '/app/config/zlm-config.ini';                      // 容器内 ZLM 配置
 
 // 备份输出目录（宿主机路径，绑定挂载到容器内）
 const BACKUP_DIR = process.env.BACKUP_DIR || '/app/backups';
@@ -98,7 +97,6 @@ export function listBackups() {
 export function scheduleBackups() {
   // 简易实现，避免引入额外依赖
   const ONE_HOUR = 60 * 60 * 1000;
-  const ONE_MIN = 60 * 1000;
   function scheduleNext() {
     const now = new Date();
     const next = new Date(now);

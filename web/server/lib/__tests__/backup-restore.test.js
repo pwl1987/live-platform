@@ -4,7 +4,6 @@ import test from 'node:test';
 import fs from 'fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
 import { sanitizeTarPath, validateTarEntries, inspectAndValidate, ALLOWED_RESTORE_ROOTS } from '../backup-restore.js';
 import * as tar from 'tar';
 

@@ -7,7 +7,7 @@ import path from 'path';
 let DatabaseSync;
 try {
   ({ DatabaseSync } = await import('node:sqlite'));
-} catch (e) {
+} catch {
   // Node < 22.5 或未开启 --experimental-sqlite
   try {
     ({ DatabaseSync } = await import('node:sqlite').then((m) => m));

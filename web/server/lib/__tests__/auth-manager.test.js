@@ -2,8 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectWeakTokens } from '../auth-manager.js';
 
-const WEAK = ['testtoken123', 'token123'];
-
 test('detectWeakTokens 命中默认弱 token', () => {
   const cfg = { tokens: ['goodtoken', 'testtoken123', 'token123'] };
   const hit = detectWeakTokens(cfg).sort();

@@ -35,7 +35,7 @@ function parseMemoryLimit(str, fallbackBytes) {
 // 构建 ffmpeg 容器创建 spec（纯函数，便于单测，不触达 docker.sock）
 // 安全收敛（NFR-RES-01，闭合宏观 S3 缺口）：
 //   CapDrop ALL + 只读根 + /tmp tmpfs（无执行/无 suid）+ 资源限额；-threads 跟随 CPU 限额注入
-function buildContainerSpec({ name, cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT }) {
+function buildContainerSpec({ cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT }) {
   const allMounts = [
     // 素材库（只读）- 用宿主机绝对路径挂载（docker-orchestrator 创建容器需要宿主机路径）
     { Type: 'bind', Source: process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media', Target: '/media', ReadOnly: true },
@@ -107,10 +107,10 @@ async function removeContainer(name) {
   const fullName = name.startsWith(PREFIX) ? name : PREFIX + name;
   try {
     await docker.post(`/containers/${fullName}/stop?t=3`);
-  } catch (e) { /* 可能已停止 */ }
+  } catch { /* 可能已停止 */ }
   try {
     await docker.delete(`/containers/${fullName}?force=true&v=true`);
-  } catch (e) { /* 可能已删除 */ }
+  } catch { /* 可能已删除 */ }
   return true;
 }
 
@@ -120,7 +120,7 @@ async function inspectContainer(name) {
   try {
     const res = await docker.get(`/containers/${fullName}/json`);
     return { name: fullName, status: res.data.State.Status, running: res.data.State.Running, id: res.data.Id };
-  } catch (e) {
+  } catch {
     return { name: fullName, status: 'not_found', running: false };
   }
 }
@@ -148,7 +148,7 @@ async function listManagedContainers() {
         image: c.Image,
         id: c.Id.slice(0, 12),
       }));
-  } catch (e) {
+  } catch {
     return [];
   }
 }

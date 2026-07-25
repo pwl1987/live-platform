@@ -3,7 +3,6 @@
 // 延时秒数 ≈ hls_time × hls_list_size
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
 import { loadRuntime, saveRuntime, deleteRuntime } from './runtime-store.js';
-import path from 'path';
 
 const DELAY_DIR = '/record/timeshift'; // 容器内路径（挂载的 record 目录下）
 

@@ -166,7 +166,7 @@ async function loadFileType() {
 
 // 魔术字节权威校验：拒绝危险可执行签名；对可识别类型做内容/后缀一致性核对
 // 返回 { ok, reason?, detected? }
-export async function validateMagic(buf, claimedExt, opts = {}) {
+export async function validateMagic(buf, claimedExt, _opts = {}) {
   if (!buf || buf.length === 0) return { ok: false, reason: 'EMPTY_FILE' };
   for (const s of EXEC_SIGNATURES) {
     if (buf.length >= s.sig.length && s.sig.equals(buf.subarray(0, s.sig.length))) {

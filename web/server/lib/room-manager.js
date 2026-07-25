@@ -3,7 +3,6 @@
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
-import { buildOverlayFilter } from './overlay-manager.js';
 import { stopDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
 import { stopSwitcher } from './switcher-manager.js';

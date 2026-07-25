@@ -55,7 +55,7 @@ export const sources = {
       try {
         if (s.method === 'ffmpegSource') await zlm.delFFmpegSource(s.proxyKey);
         else await zlm.delStreamProxy(s.proxyKey);
-      } catch (e) { /* 忽略删除失败 */ }
+      } catch { /* 忽略删除失败 */ }
     }
     return store.remove(id);
   },
@@ -75,7 +75,7 @@ export const sources = {
       try {
         if (s.method === 'ffmpegSource') await zlm.delFFmpegSource(s.proxyKey);
         else await zlm.delStreamProxy(s.proxyKey);
-      } catch (e) { /* 忽略 */ }
+      } catch { /* 忽略 */ }
     }
     return store.update(id, { active: false, proxyKey: null });
   },

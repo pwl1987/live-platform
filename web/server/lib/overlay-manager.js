@@ -29,7 +29,7 @@ export const overlays = {
 };
 
 // 位置 → ffmpeg overlay 坐标映射（输入输出都是 W×H 视频尺寸）
-function positionToXY(position, scaleW = 0) {
+function positionToXY(position, _scaleW = 0) {
   // overlay 滤镜用 W(主视频宽) H(主视频高) w(角标宽) h(角标高)
   const margin = 20;
   switch (position) {

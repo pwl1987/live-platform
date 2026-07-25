@@ -144,7 +144,7 @@ export function getSwitcherState(roomStream) {
   const s = switcherStates.get(roomStream);
   if (!s) return null;
   // 排除 monitor（Timer 对象不可序列化）
-  const { monitor, ...rest } = s;
+  const { monitor: _monitor, ...rest } = s;
   return rest;
 }
 

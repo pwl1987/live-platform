@@ -9,7 +9,7 @@ import fs from 'fs';
 import http from 'http';
 import { fileURLToPath } from 'url';
 import routes from './routes/index.js';
-import { auth, csrfProtection, CSRF_COOKIE, issueCsrfToken } from './routes/_shared.js';
+import { auth, csrfProtection, CSRF_COOKIE, issueCsrfToken, MEDIA_DIR } from './routes/_shared.js';
 import pinoHttp from 'pino-http';
 import { logger } from './lib/logger.js';
 import { installGracefulShutdown } from './lib/graceful-shutdown.js';
@@ -32,6 +32,7 @@ import { logAudit } from './lib/audit.js';
 import { requestIdMiddleware, errorEnvelope, httpStatusFromError } from './lib/error-envelope.js';
 import { scheduleUploadHygiene } from './lib/upload-hygiene.js';
 import { startRestoreTempReaper } from './lib/backup-restore.js';
+import { getExt, getUploadConfig } from './lib/upload-validation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -151,6 +152,25 @@ app.use(['/api', '/api/v1'], csrfProtection(CSRF_ENABLED));
 app.use('/api', routes);
 app.use('/api/v1', routes); // 版本前缀（与 /api 等价）
 
+// 素材静态服务（B4）：GET /media 列表返回 /media/<sub>/<file> 路径，需有对应静态路由才能取用。
+// 仅放行媒体白名单扩展名（其余 403），禁止目录列表(index:false)，缺失文件 404(fallthrough:false)
+// 而非落入 SPA fallback 返回 index.html；nosniff + inline 防 MIME 嗅探 / 反射 XSS。
+const MEDIA_ALLOWED_EXT = getUploadConfig().mediaExt;
+const mediaStatic = express.static(MEDIA_DIR, {
+  index: false,
+  fallthrough: false,
+  maxAge: '1h',
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+  },
+});
+app.use('/media', (req, res, next) => {
+  const ext = getExt(req.path);
+  if (ext && MEDIA_ALLOWED_EXT.has(ext)) return next();
+  return res.status(403).json({ error: '不允许的媒体类型' });
+}, mediaStatic);
+
 // CSRF token 端点（需登录）：签发 token 并通过 cookie 下发，前端写请求携带同名头
 app.get('/api/csrf-token', auth, (req, res) => {
   const t = issueCsrfToken();
@@ -164,8 +184,8 @@ const CLIENT_DIST = fs.existsSync('/app/client/dist')
   : path.join(__dirname, '..', 'client', 'dist');
 if (fs.existsSync(CLIENT_DIST)) {
   app.use(express.static(CLIENT_DIST));
-  // SPA fallback: 非 /api 路由都返回 index.html
-  app.get(/^\/(?!api\/).*/, (req, res) => {
+  // SPA fallback: 非 /api 且非 /media 路由都返回 index.html（/media 已由上方静态路由处理）
+  app.get(/^\/(?!api\/|media\/).*/, (req, res) => {
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });
 } else {

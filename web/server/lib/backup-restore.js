@@ -145,7 +145,7 @@ export async function inspectAndValidate(file) {
     buf = Buffer.alloc(2);
     fs.readSync(fd, buf, 0, 2, 0);
     fs.closeSync(fd);
-  } catch (e) {
+  } catch {
     return { ok: false, reason: 'READ_FAILED' };
   }
   if (!(buf[0] === 0x1f && buf[1] === 0x8b)) {
@@ -154,7 +154,7 @@ export async function inspectAndValidate(file) {
   let entries;
   try {
     entries = await inspectTarEntries(file);
-  } catch (e) {
+  } catch {
     return { ok: false, reason: 'TAR_PARSE_ERROR' };
   }
   try {

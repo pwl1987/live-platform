@@ -8,28 +8,6 @@ const CONFIG_DIR = process.env.CONFIG_PATH || path.join(process.cwd(), 'config')
 const STORE_DRIVER = (process.env.STORE_DRIVER || 'json').toLowerCase();
 
 let driver = null;
-let warnShown = false;
-
-async function loadDriver() {
-  if (driver) return driver;
-  if (STORE_DRIVER === 'sqlite') {
-    try {
-      driver = await import('./sqlite-store.js');
-      console.log(`[store-factory] 使用 SQLite 后端: ${process.env.SQLITE_PATH || '/app/data/store.db'}`);
-      return driver;
-    } catch (e) {
-      if (!warnShown) {
-        console.warn(`[store-factory] SQLite 加载失败 (${e.message.slice(0, 100)})，回退到 JSON`);
-        warnShown = true;
-      }
-      driver = await import('./store.js');
-      return driver;
-    }
-  }
-  driver = await import('./store.js');
-  console.log(`[store-factory] 使用 JSON 后端: ${CONFIG_DIR}`);
-  return driver;
-}
 
 // 同步接口包装（业务代码不需要 await）
 export function createCrudStore(file, initial = []) {
