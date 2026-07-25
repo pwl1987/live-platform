@@ -100,12 +100,12 @@ services:
       - RECORD_PATH=/app/data/record
       - BACKUP_DIR=/app/backups
       - BACKUP_KEEP=7
-      # ===== 备份包 RSA 分离签名（1-7 方案1：生产默认强制签名校验）=====
-      # 启用步骤：在宿主机执行 `node web/server/bin/backup-sign.js --gen-keys`，
-      # 将生成的公钥（如 config/backup-public.pem）只读挂载进容器，并反注释下行：
-      #   - BACKUP_PUBLIC_KEY=/app/config/backup-public.pem
-      # 私钥（config/backup-private.pem）用于定时备份自动签名；请勿随备份包恢复（已禁止 .pem 恢复）。
-      # 未配置 BACKUP_PUBLIC_KEY 且非 dev 时，/api/backup/import 将拒绝所有导入。
+      # ===== 备份包 RSA 分离签名（1-7 方案1：生产默认强制签名校验，已默认启用）=====
+      # 公钥已生成（config/backup-public.pem）并只读挂载进容器；私钥（config/backup-private.pem）用于定时备份自动签名，请勿随备份包恢复（已禁止 .pem 恢复）。
+      - BACKUP_PUBLIC_KEY=/app/config/backup-public.pem
+      - BACKUP_ALLOW_UNSIGNED_IMPORT=false
+      # 未配置公钥且非 dev 时 /api/backup/import 拒绝所有导入；现已挂载公钥，强制校验生效。
+      - CSRF_ENABLED=true
       # 存储后端：json（默认） | sqlite（Node 24 原生 node:sqlite）
       - STORE_DRIVER=${STORE_DRIVER:-json}
       - SQLITE_PATH=${SQLITE_PATH:-/app/data/store.db}

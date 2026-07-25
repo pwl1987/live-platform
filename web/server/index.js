@@ -3,11 +3,13 @@ import express from 'express';
 import session from 'express-session';
 import helmet from 'helmet';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import path from 'path';
 import fs from 'fs';
 import http from 'http';
 import { fileURLToPath } from 'url';
 import routes from './routes/index.js';
+import { auth, csrfProtection, CSRF_COOKIE, issueCsrfToken } from './routes/_shared.js';
 import { scheduleBackups } from './lib/backup.js';
 import { restoreSwitchers } from './lib/switcher-manager.js';
 import { initPassword } from './lib/password.js';
@@ -31,7 +33,7 @@ import { startRestoreTempReaper } from './lib/backup-restore.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT || 3000;
-const CSRF_ENABLED = process.env.CSRF_ENABLED === 'true';
+const CSRF_ENABLED = process.env.CSRF_ENABLED !== 'false'; // A4：默认启用，CSRF_ENABLED=false 才禁用（逃生阀）
 
 // 首次启动：初始化密码（自动生成或读 db）
 initPassword();
@@ -89,6 +91,7 @@ const bodyJsonLimit = process.env.BODY_LIMIT_JSON || process.env.BODY_LIMIT || '
 const bodyUrlLimit = process.env.BODY_LIMIT_URLENCODED || process.env.BODY_LIMIT || '1mb';
 app.use(express.json({ limit: bodyJsonLimit }));
 app.use(express.urlencoded({ extended: true, limit: bodyUrlLimit }));
+app.use(cookieParser()); // 解析 Cookie，供 CSRF double-submit 读取 lp_csrf
 // 加载会话密钥：严格模式下弱密钥/缺失会抛错并终止启动（防止可预测签名密钥）
 let sessionSecret;
 try {
@@ -133,8 +136,17 @@ app.use((req, res, next) => {
 });
 
 // API 路由
+// A4 CSRF：在 /api 与 /api/v1 下对"已认证非安全请求"校验 double-submit token
+app.use(['/api', '/api/v1'], csrfProtection(CSRF_ENABLED));
 app.use('/api', routes);
 app.use('/api/v1', routes); // 版本前缀（与 /api 等价）
+
+// CSRF token 端点（需登录）：签发 token 并通过 cookie 下发，前端写请求携带同名头
+app.get('/api/csrf-token', auth, (req, res) => {
+  const t = issueCsrfToken();
+  res.cookie(CSRF_COOKIE, t, { path: '/api', sameSite: 'lax', httpOnly: false });
+  res.json({ token: t });
+});
 
 // 静态文件（React 构建产物）
 const CLIENT_DIST = fs.existsSync('/app/client/dist')

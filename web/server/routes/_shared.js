@@ -1,7 +1,7 @@
 // 路由层共享中间件与辅助（AD-6：7 个 router 共享 auth/validate 辅助，避免单文件腐化）
 import multer from 'multer';
 import fs from 'fs';
-import { randomUUID } from 'crypto';
+import { randomUUID, randomBytes } from 'crypto';
 import { makeFileFilter, BACKUP_ALLOWED_EXT, getUploadConfig } from '../lib/upload-validation.js';
 import { logAudit } from '../lib/audit.js';
 
@@ -77,3 +77,37 @@ export const backupUpload = multer({
     makeFileFilter(BACKUP_ALLOWED_EXT, { allowCompoundExt: true })(req, file, cb);
   },
 });
+
+// ===== CSRF 防护（A4 / NFR-SEC-03）：double-submit cookie =====
+// 语义：CSRF 仅保护"已登录用户"（未登录无身份可冒用，跳过校验）。
+// 校验请求头 x-csrf-token 与 cookie lp_csrf 相等；两者均由 /api/csrf-token 端点同源签发。
+export const CSRF_COOKIE = 'lp_csrf';
+
+// 签发随机不可预测的 CSRF token（与 set-cookie 配对，实现 double-submit）
+export function issueCsrfToken() {
+  return randomBytes(32).toString('hex');
+}
+
+function getCookie(req, name) {
+  const h = req.headers.cookie;
+  if (!h) return null;
+  const m = h.match(new RegExp('(?:^|; )' + name + '=([^;]+)'));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export function csrfProtection(enabled) {
+  return (req, res, next) => {
+    if (!enabled) return next();
+    const m = (req.method || 'GET').toUpperCase();
+    if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
+    const p = req.path;
+    // 免 CSRF 路径：登录入口、token 端点、ZLM 回调（带 secret）、浏览器 CSP 报表
+    if (p === '/login' || p === '/csrf-token' || p === '/csp-report' || p.startsWith('/hook/')) return next();
+    // 未登录：无身份可冒用，跳过
+    if (!req.session?.user) return next();
+    const cookieTok = getCookie(req, CSRF_COOKIE);
+    const headerTok = req.get('x-csrf-token');
+    if (cookieTok && headerTok && cookieTok === headerTok) return next();
+    return res.status(403).json({ error: 'CSRF 校验失败' });
+  };
+}

@@ -16,6 +16,7 @@ web/client/coverage/
 # Sensitive runtime config (contains passwords / generated ZLM secret)
 config/password.json
 config/session-secret.json
+config/backup-private.pem
 config/zlm-config.ini
 zlm/conf/config.ini
 

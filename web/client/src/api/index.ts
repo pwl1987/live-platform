@@ -6,8 +6,31 @@ http.interceptors.response.use((res) => res.data, (err) => {
   return Promise.reject(err);
 });
 
+// A4 CSRF：写请求自动携带 double-submit token（与后端 /api/csrf-token 配套）
+let csrfToken: string | null = null;
+async function ensureCsrf(): Promise<void> {
+  if (csrfToken) return;
+  try {
+    const r = await http.get('/csrf-token');
+    csrfToken = (r as any)?.token ?? null;
+  } catch {
+    csrfToken = null;
+  }
+}
+http.interceptors.request.use(async (config: any) => {
+  const method = (config.method || 'get').toLowerCase();
+  if (['post', 'put', 'patch', 'delete'].includes(method)) {
+    const url = config.url || '';
+    if (!url.includes('/login') && !url.includes('/csrf-token')) {
+      await ensureCsrf();
+      if (csrfToken) config.headers = { ...(config.headers as any), 'x-csrf-token': csrfToken } as any;
+    }
+  }
+  return config;
+});
+
 export const api = {
-  login: (p: string) => http.post('/login', { password: p }),
+  login: (p: string) => { csrfToken = null; return http.post('/login', { password: p }); },
   logout: () => http.post('/logout'),
   me: () => http.get('/me'),
   dashboard: () => http.get('/dashboard'),
