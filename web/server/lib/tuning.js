@@ -40,6 +40,7 @@ export const TUNING_SCHEMA = [
   { env: 'TRANSCODE_BUFSIZE', group: 'transcode', type: 'int', default: 0, min: 0, max: 80000, desc: 'VBV 缓冲 kbps，0=自动(2×vbitrate)' },
   { env: 'TRANSCODE_HWACCEL', group: 'transcode', type: 'string', default: 'auto', desc: '硬件加速 auto / vaapi / nvenc / none' },
   { env: 'TRANSCODE_THREADS', group: 'transcode', type: 'int', default: 0, min: 0, max: 64, desc: '编码线程数，0=跟随 FFMPEG_CPU_LIMIT' },
+  { env: 'TRANSCODE_CRF', group: 'transcode', type: 'int', default: 0, min: 0, max: 51, desc: 'CRF 恒定质量模式（0=关闭，用码率模式）' },
   // ===== HLS（3-2 消费）=====
   { env: 'HLS_SEGMENT_MS', group: 'hls', type: 'int', default: 2000, min: 200, max: 10000, desc: 'HLS 切片时长 (ms)' },
   { env: 'HLS_SEG_NUM', group: 'hls', type: 'int', default: 3, min: 1, max: 20, desc: '播放列表窗口切片数' },

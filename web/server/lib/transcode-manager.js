@@ -1,29 +1,123 @@
 // 转码管理 - 外挂 ffmpeg 容器做多码率转码
 // ZLM 开源版不含转码（专业版才有），这里用 ffmpeg 容器实现
+// Story 3-1：转码命令集中为可配置项（TRANSCODE_*，见 lib/tuning.js），
+//   支持硬件加速探测（vaapi/nvenc）失败回退软件 x264，GOP/超低延迟/CRF/码率控制。
 import { createCrudStore } from './store.js';
 import { createAndStart, removeContainer, inspectContainer } from './docker-orchestrator.js';
+import { getTuning } from './tuning.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
+const execFileP = promisify(execFile);
 const store = createCrudStore('transcodes.json', []);
+
+// ===== 纯函数：构建 ffmpeg 转码命令参数（便于单测，不触达 docker.sock / ffmpeg）=====
+// 软件编码：libx264 + preset + tune=zerolatency，VBV 码率控制或 CRF 模式。
+// 硬件编码：h264_nvenc / h264_vaapi，自动注入对应 -hwaccel；失败回退由调用方决定。
+// 智能缩放：保留宽高比，不足处填充黑边，统一 yuv420p，兼容播放器。
+export function buildTranscodeArgs(params = {}) {
+  const {
+    srcUrl, dstUrl,
+    preset = 'veryfast', vbitrate = 1000, abitrate = 64,
+    resolution = '1280x720', fps = 25, gopMult = 2,
+    tune = 'zerolatency', maxrate = 0, bufsize = 0, crf = 0,
+    hwEncoder = null, profile = null, threads = 0, acodec = 'aac', ar = 0,
+  } = params;
+
+  if (!srcUrl || !dstUrl) throw new Error('srcUrl 与 dstUrl 必填');
+
+  const gop = Math.max(1, Math.round(Number(fps) * Number(gopMult)));
+  const args = ['-re', '-i', srcUrl];
+
+  // 硬件加速解码侧
+  if (hwEncoder === 'h264_vaapi') {
+    args.push('-hwaccel', 'vaapi', '-vaapi_device', '/dev/dri/renderD128');
+  } else if (hwEncoder === 'h264_nvenc') {
+    args.push('-hwaccel', 'cuda');
+  }
+
+  // 编码侧
+  args.push('-c:v', hwEncoder || 'libx264');
+  if (!hwEncoder) {
+    args.push('-preset', preset, '-tune', tune);
+    if (profile) args.push('-profile:v', profile);
+  } else if (hwEncoder === 'h264_nvenc') {
+    args.push('-preset', preset, '-tune', 'll');
+  }
+  // h264_vaapi 不支持 preset/tune，跳过
+
+  // 码率 / 质量
+  if (crf > 0) {
+    args.push('-crf', String(crf));
+  } else {
+    args.push('-b:v', `${vbitrate}k`);
+    const mr = maxrate > 0 ? maxrate : Math.round(vbitrate * 1.2);
+    const bs = bufsize > 0 ? bufsize : Math.round(vbitrate * 2);
+    args.push('-maxrate', `${mr}k`, '-bufsize', `${bs}k`);
+  }
+
+  // 智能缩放 + 像素格式
+  const [w, h] = String(resolution).toLowerCase().split('x');
+  args.push('-vf', `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`);
+  args.push('-r', String(fps), '-g', String(gop), '-pix_fmt', 'yuv420p');
+  if (threads > 0) args.push('-threads', String(threads));
+
+  // 音频
+  args.push('-c:a', acodec, '-b:a', `${abitrate}k`);
+  if (ar > 0) args.push('-ar', String(ar));
+  args.push('-f', 'flv', dstUrl);
+  return args;
+}
+
+// ===== 硬件加速可用性探测（失败/不可用时回退 null = 软件 x264）=====
+// 仅在真实需要且 ffmpeg 可用时返回编码器名；任何异常都保守回退软件，避免阻塞播出。
+async function hasHwaccel(name) {
+  try {
+    const { stdout } = await execFileP('ffmpeg', ['-hide_banner', '-hwaccels'], { timeout: 5000 });
+    return stdout.split('\n').some((l) => l.trim().toLowerCase() === name);
+  } catch {
+    return false; // 无 ffmpeg 或探测失败 → 回退软件
+  }
+}
+
+export async function detectHwAccel(preferred = 'auto') {
+  if (!preferred || preferred === 'none') return null;
+  // 显式指定：信任操作人员配置（容器内置 ffmpeg 即具备对应能力）
+  if (preferred === 'nvenc') return 'h264_nvenc';
+  if (preferred === 'vaapi') return 'h264_vaapi';
+  // auto：探测本机 ffmpeg 硬件加速能力，失败保守回退软件
+  if (await hasHwaccel('cuda')) return 'h264_nvenc';
+  if (await hasHwaccel('vaapi')) return 'h264_vaapi';
+  return null;
+}
+
+// 解析全局 TRANSCODE_* 与任务级覆盖，构造启动参数
+function resolveTranscodeParams(tc) {
+  const t = getTuning().transcode;
+  return {
+    srcUrl: `rtmp://zlm:1935/${tc.app}/${tc.sourceStream}`,
+    dstUrl: `rtmp://zlm:1935/${tc.app}/${tc.sourceStream}_${tc.suffix || 'transcode'}`,
+    preset: tc.preset || t.TRANSCODE_PRESET,
+    vbitrate: tc.vbitrate || t.TRANSCODE_VBITRATE,
+    abitrate: tc.abitrate || t.TRANSCODE_ABITRATE,
+    resolution: tc.resolution || t.TRANSCODE_RESOLUTION,
+    fps: tc.fps || t.TRANSCODE_FPS,
+    gopMult: t.TRANSCODE_GOP_MULT,
+    tune: t.TRANSCODE_TUNE,
+    maxrate: t.TRANSCODE_MAXRATE,
+    bufsize: t.TRANSCODE_BUFSIZE,
+    crf: t.TRANSCODE_CRF,
+    threads: t.TRANSCODE_THREADS,
+  };
+}
 
 // 启动转码容器
 async function startTranscode(tc) {
-  const srcUrl = `rtmp://zlm:1935/${tc.app}/${tc.sourceStream}`;
-  // 转码后推到新流名（加后缀）
-  const dstUrl = `rtmp://zlm:1935/${tc.app}/${tc.sourceStream}_${tc.suffix || 'transcode'}`;
-
-  const cmd = [
-    '-re', '-i', srcUrl,
-    '-c:v', 'libx264', '-preset', tc.preset || 'veryfast',
-    '-b:v', `${tc.vbitrate}k`,
-    '-s', tc.resolution,           // 如 1280x720
-    '-r', String(tc.fps || 25),
-    '-g', String((tc.fps || 25) * 2),
-    '-c:a', 'aac', '-b:a', `${tc.abitrate || 64}k`,
-    '-f', 'flv', dstUrl,
-  ];
-
+  const params = resolveTranscodeParams(tc);
+  const hwEncoder = await detectHwAccel(getTuning().transcode.TRANSCODE_HWACCEL);
+  const cmd = buildTranscodeArgs({ ...params, hwEncoder });
   const result = await createAndStart({ name: `transcode-${tc.id}`, cmd });
-  return { containerId: result.id, containerName: result.name, outputStream: `${tc.sourceStream}_${tc.suffix || 'transcode'}` };
+  return { containerId: result.id, containerName: result.name, outputStream: `${tc.sourceStream}_${tc.suffix || 'transcode'}`, hwEncoder };
 }
 
 export const transcodes = {

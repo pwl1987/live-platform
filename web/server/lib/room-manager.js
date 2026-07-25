@@ -3,6 +3,8 @@
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
+import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
+import { getTuning } from './tuning.js';
 import { stopDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
 import { stopSwitcher } from './switcher-manager.js';
@@ -116,16 +118,33 @@ async function stopForwards(room) {
 async function startTranscode(room) {
   if (!room.transcode) return {};
   const tc = room.transcode;
-  const cmd = ['-re', '-i', `rtmp://zlm:1935/live/${room.stream}`,
-    '-c:v', tc.codec || 'libx264', '-preset', tc.preset || 'veryfast',
-    '-profile:v', tc.profile || 'main',
-    '-b:v', `${tc.vbitrate}k`, '-s', tc.resolution || '1280x720', '-r', String(tc.fps || 25),
-    '-g', String(tc.gop || 50),
-    ...(tc.customArgs ? tc.customArgs.split(' ') : []),
-    '-c:a', tc.acodec || 'aac', '-ar', String(tc.ar || 44100),
-    '-f', 'flv', `rtmp://zlm:1935/live/${room.stream}_tc`];
+  // 复用 transcode-manager 的优化命令模板（Story 3-1）：TRANSCODE_* 调参 + 硬件加速探测
+  const tun = getTuning().transcode;
+  const fps = tc.fps || tun.TRANSCODE_FPS;
+  const gopMult = tc.gop ? tc.gop / fps : tun.TRANSCODE_GOP_MULT;
+  const hwEncoder = await detectHwAccel(tun.TRANSCODE_HWACCEL);
+  const cmd = buildTranscodeArgs({
+    srcUrl: `rtmp://zlm:1935/live/${room.stream}`,
+    dstUrl: `rtmp://zlm:1935/live/${room.stream}_tc`,
+    preset: tc.preset || tun.TRANSCODE_PRESET,
+    vbitrate: tc.vbitrate || tun.TRANSCODE_VBITRATE,
+    abitrate: tun.TRANSCODE_ABITRATE,
+    resolution: tc.resolution || tun.TRANSCODE_RESOLUTION,
+    fps,
+    gopMult,
+    tune: tun.TRANSCODE_TUNE,
+    maxrate: tun.TRANSCODE_MAXRATE,
+    bufsize: tun.TRANSCODE_BUFSIZE,
+    crf: tun.TRANSCODE_CRF,
+    threads: tun.TRANSCODE_THREADS,
+    hwEncoder,
+    profile: tc.profile,
+    acodec: tc.acodec || 'aac',
+    ar: tc.ar || 0,
+  });
+  if (tc.customArgs) cmd.push(...tc.customArgs.split(' ').filter(Boolean));
   const result = await createAndStart({ name: `tc-${room.id}`, cmd });
-  return { containerId: result.id };
+  return { containerId: result.id, hwEncoder };
 }
 
 // ============ 状态转换 ============

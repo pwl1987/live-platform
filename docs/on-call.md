@@ -145,6 +145,7 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 | transcode | `TRANSCODE_BUFSIZE` | 0 (自动) | — | VBV 缓冲，0=2×vbitrate |
 | transcode | `TRANSCODE_HWACCEL` | auto | auto | auto/vaapi/nvenc/none |
 | transcode | `TRANSCODE_THREADS` | 0 (自动) | — | 编码线程，0=跟随 FFMPEG_CPU_LIMIT |
+| transcode | `TRANSCODE_CRF` | 0 (关闭) | 0 | CRF 恒定质量模式，0=用码率模式（3-1） |
 | hls | `HLS_SEGMENT_MS` | 2000 | 1000–1500 | 切片时长 (ms) |
 | hls | `HLS_SEG_NUM` | 3 | 3 | 播放列表窗口切片数 |
 | hls | `HLS_FAST_START` | on | on | 分片 MP4 faststart |
