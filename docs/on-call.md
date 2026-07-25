@@ -127,3 +127,35 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 - [ ] 备份任务最近一次成功（export 产出 **及 `.sig` 签名文件**存在）
 - [ ] `config/backup-public.pem` 与离线私钥匹配（可抽验一次历史包验签）
 - [ ] 私钥 `backup-private.pem` 离线保管且可用
+
+## 7. 性能调优旋钮（Epic 3 / 3-5）
+
+统一经 env 注入、restart 生效；只读查看：`GET /api/settings/tuning`（含 `schema`：默认值/推荐值/说明）。性能度量以 §2.7 的 `perf.<scope>.<metric>` 基线为对照。
+
+| 命名空间 | 变量 | 默认 | 推荐 | 说明 |
+|---|---|---|---|---|
+| transcode | `TRANSCODE_PRESET` | veryfast | veryfast | x264 预设 |
+| transcode | `TRANSCODE_VBITRATE` | 1000 (kbps) | 按源 | 默认视频码率 |
+| transcode | `TRANSCODE_ABITRATE` | 64 (kbps) | 64 | 默认音频码率 |
+| transcode | `TRANSCODE_RESOLUTION` | 1280x720 | 按源 | 默认输出分辨率 |
+| transcode | `TRANSCODE_FPS` | 25 | 25 | 默认帧率 |
+| transcode | `TRANSCODE_GOP_MULT` | 2 | 2 | GOP = fps × GOP_MULT |
+| transcode | `TRANSCODE_TUNE` | zerolatency | zerolatency | 超低延迟 |
+| transcode | `TRANSCODE_MAXRATE` | 0 (自动) | — | VBV 上限，0=1.2×vbitrate |
+| transcode | `TRANSCODE_BUFSIZE` | 0 (自动) | — | VBV 缓冲，0=2×vbitrate |
+| transcode | `TRANSCODE_HWACCEL` | auto | auto | auto/vaapi/nvenc/none |
+| transcode | `TRANSCODE_THREADS` | 0 (自动) | — | 编码线程，0=跟随 FFMPEG_CPU_LIMIT |
+| hls | `HLS_SEGMENT_MS` | 2000 | 1000–1500 | 切片时长 (ms) |
+| hls | `HLS_SEG_NUM` | 3 | 3 | 播放列表窗口切片数 |
+| hls | `HLS_FAST_START` | on | on | 分片 MP4 faststart |
+| hls | `HLS_LOW_LATENCY` | on | on | 低延迟 HLS |
+| cache | `CACHE_ROOMS_TTL` | 5 (s) | 5 | rooms 配置缓存 TTL，0=不缓存 |
+| cache | `CACHE_RUNTIME_TTL` | 2 (s) | 2 | runtime 缓存 TTL |
+| cache | `SQLITE_WAL` | on | on | SQLite WAL 模式 |
+| cache | `SQLITE_BUSY_TIMEOUT` | 5000 (ms) | 5000 | busy_timeout |
+| cache | `SQLITE_SYNCHRONOUS` | NORMAL | NORMAL | OFF/NORMAL/FULL |
+| cdn | `CDN_BASE_URL` | （空） | — | 回源基址，空=源站直出 |
+| cdn | `CDN_NODES` | （空） | — | 边缘节点（逗号分隔） |
+| cdn | `CDN_AUTH_PARAM` | （空） | — | 回源鉴权 query 参数名 |
+
+> 调优流程：先在预发拨测 `perf.*` 基线 → 经 env 灰度调参 → `GET /api/settings/tuning` 核对生效 → 观察 §2.7 指标。3-1/3-2/3-4 分别消费 transcode / hls / cache 命名空间。

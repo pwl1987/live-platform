@@ -5,6 +5,7 @@ import * as monitor from '../lib/monitor.js';
 import { listManagedContainers } from '../lib/docker-orchestrator.js';
 import { auth as authMgr } from '../lib/auth-manager.js';
 import { listAudit, clearAudit, logAudit } from '../lib/audit.js';
+import { getTuning, getTuningDetail } from '../lib/tuning.js';
 import { auth } from './_shared.js';
 
 const router = Router();
@@ -28,6 +29,16 @@ router.put('/auth', (req, res) => {
     }
     res.status(400).json({ error: e.message });
   }
+});
+
+// 性能调优旋钮（Story 3-5，只读；写回留待 Epic 4 工程化）
+router.get('/settings/tuning', (req, res) => {
+  res.json({
+    groups: getTuning(),
+    schema: getTuningDetail().map(({ env, group, type, default: def, recommended, desc, min, max }) => ({
+      env, group, type, default: def, recommended, desc, min, max,
+    })),
+  });
 });
 
 // 审计日志查看
