@@ -1,17 +1,18 @@
 // Docker 容器编排器 - 经 docker-socket-proxy 动态创建/停止/删除 ffmpeg 容器
 // 用于：假直播、插播、转码（ZLM 原生不支持的编排场景）
 import axios from 'axios';
-import fs from 'fs';
 
 const PROXY_URL = process.env.DOCKER_PROXY_URL;
-if (!PROXY_URL) {
-  throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。请经 docker-socket-proxy 暴露受限 API。');
-}
-const docker = axios.create({ baseURL: PROXY_URL, timeout: 15000 });
+// 仅在使用 docker API 前校验（不在模块加载期抛错，便于纯函数单测）
+const docker = PROXY_URL ? axios.create({ baseURL: PROXY_URL, timeout: 15000 }) : null;
 const PROJECT_IMAGE = process.env.FFMPEG_IMAGE || 'live-platform-ffmpeg:latest';
 // compose 项目网络名（docker compose 默认 <目录名>_default）
 const NETWORK = process.env.DOCKER_NETWORK || 'live-platform_default';
 const PREFIX = 'lp-';
+
+// ===== 2-1 容器资源限额 + 安全收敛默认值（经环境变量可配）=====
+const FFMPEG_CPU_LIMIT = parseFloat(process.env.FFMPEG_CPU_LIMIT) || 2;   // 核数（默认 2）
+const FFMPEG_MEM_LIMIT = process.env.FFMPEG_MEM_LIMIT || '512m';          // Docker 内存上限（默认 512m）
 
 // 调试用：记录 Docker API 错误详情
 function logDockerErr(prefix, e) {
@@ -19,15 +20,22 @@ function logDockerErr(prefix, e) {
   console.error(`[docker] ${prefix} 失败: ${detail}`);
 }
 
-// 创建并启动一个容器
-// cmd: ffmpeg 完整命令参数数组
-// mounts: [{source, target, readOnly}] 额外挂载
-// name: 容器名
-async function createAndStart({ name, cmd, mounts = [], env = [] }) {
-  const containerName = PREFIX + name;
-  // 先清理同名旧容器
-  await removeContainer(containerName).catch(() => {});
+// 解析 Docker 内存限额 "512m" / "1g" / "256mb" 为字节；非法/缺省回退 fallbackBytes
+function parseMemoryLimit(str, fallbackBytes) {
+  if (!str) return fallbackBytes;
+  const m = String(str).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(b|k|kb|m|mb|g|gb)?$/);
+  if (!m) return fallbackBytes;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return fallbackBytes;
+  const unit = m[2] || 'b';
+  const mul = { b: 1, k: 1024, kb: 1024, m: 1024 ** 2, mb: 1024 ** 2, g: 1024 ** 3, gb: 1024 ** 3 }[unit];
+  return Math.floor(n * mul);
+}
 
+// 构建 ffmpeg 容器创建 spec（纯函数，便于单测，不触达 docker.sock）
+// 安全收敛（NFR-RES-01，闭合宏观 S3 缺口）：
+//   CapDrop ALL + 只读根 + /tmp tmpfs（无执行/无 suid）+ 资源限额；-threads 跟随 CPU 限额注入
+function buildContainerSpec({ name, cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT }) {
   const allMounts = [
     // 素材库（只读）- 用宿主机绝对路径挂载（docker-orchestrator 创建容器需要宿主机路径）
     { Type: 'bind', Source: process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media', Target: '/media', ReadOnly: true },
@@ -38,16 +46,42 @@ async function createAndStart({ name, cmd, mounts = [], env = [] }) {
     ...mounts.map((m) => ({ Type: 'bind', Source: m.source, Target: m.target, ReadOnly: !!m.readOnly })),
   ];
 
+  // 镜像 ENTRYPOINT 为 ffmpeg，cmd 为参数数组（不含 'ffmpeg'）。
+  // 若调用方未显式指定 -threads，则注入 -threads 跟随 CPU 限额，避免单容器吃满宿主 CPU。
+  const ffmpegCmd = [...cmd];
+  if (!ffmpegCmd.includes('-threads')) {
+    ffmpegCmd.unshift('-threads', String(Math.max(1, Math.round(cpuLimit))));
+  }
+
   const body = {
     Image: PROJECT_IMAGE,
-    Cmd: cmd,
+    Cmd: ffmpegCmd,
     HostConfig: {
       RestartPolicy: { Name: 'unless-stopped' },
       Binds: allMounts.map((m) => `${m.Source}:${m.Target}${m.ReadOnly ? ':ro' : ''}`),
       NetworkMode: NETWORK, // 加入 compose 网络，可访问 zlm
+      // ===== 2-1 容器资源限额 + 安全收敛（NFR-RES-01，宏观 S3 缺口闭合）=====
+      CapDrop: ['ALL'],                                    // 丢弃全部 Linux capabilities
+      ReadonlyRootfs: true,                                // 根文件系统只读，降低提权面
+      Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=64m' },      // 仅 /tmp 可写（无执行/无 suid）
+      Memory: parseMemoryLimit(memLimit, 512 * 1024 * 1024),
+      NanoCpus: Math.round(cpuLimit * 1e9),                // Docker API 纳核单位
     },
     Env: env,
   };
+  return body;
+}
+
+// 创建并启动一个容器
+async function createAndStart({ name, cmd, mounts = [], env = [] }) {
+  if (!PROXY_URL || !docker) {
+    throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。请经 docker-socket-proxy 暴露受限 API。');
+  }
+  const containerName = PREFIX + name;
+  // 先清理同名旧容器
+  await removeContainer(containerName).catch(() => {});
+
+  const body = buildContainerSpec({ name, cmd, mounts, env });
 
   // 创建
   let createRes;
@@ -108,4 +142,4 @@ async function listManagedContainers() {
   }
 }
 
-export { createAndStart, removeContainer, inspectContainer, listManagedContainers, PREFIX };
+export { createAndStart, removeContainer, inspectContainer, listManagedContainers, PREFIX, buildContainerSpec };

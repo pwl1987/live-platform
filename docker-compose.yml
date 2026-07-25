@@ -28,6 +28,12 @@ services:
       - ./media:/opt/media/www/media:ro
     environment:
       - MODE=standalone
+    # ===== 2-1 容器资源限额（NFR-RES-01）：zlm 流媒体内核限制，避免吃满宿主 =====
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
 
   # ========== Docker Socket 只读代理（E-01 收敛：禁止 web 直连 raw docker.sock）==========
   docker-socket-proxy:
@@ -110,6 +116,12 @@ services:
       - DOCKER_NETWORK=live-platform_default
       # E-01：经 docker-socket-proxy 暴露受限 Docker API，禁止挂载 raw socket
       - DOCKER_PROXY_URL=http://docker-socket-proxy:2375
+    # ===== 2-1 容器资源限额（NFR-RES-01）：web 控制台限制，避免单服务吃满宿主 =====
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
     depends_on:
       - docker-socket-proxy
       - zlm
