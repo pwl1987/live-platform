@@ -125,6 +125,17 @@ async function inspectContainer(name) {
   }
 }
 
+// 探测 docker socket 可达性（供健康检查 readiness 使用）
+async function pingDocker() {
+  if (!docker) return { ok: false, error: 'DOCKER_PROXY_URL 未配置' };
+  try {
+    const res = await docker.get('/_ping');
+    return { ok: res.status === 200, error: null };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 // 列出所有 lp- 前缀的容器
 async function listManagedContainers() {
   try {
@@ -142,4 +153,4 @@ async function listManagedContainers() {
   }
 }
 
-export { createAndStart, removeContainer, inspectContainer, listManagedContainers, PREFIX, buildContainerSpec };
+export { createAndStart, removeContainer, inspectContainer, listManagedContainers, pingDocker, PREFIX, buildContainerSpec };

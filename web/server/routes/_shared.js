@@ -102,7 +102,7 @@ export function csrfProtection(enabled) {
     if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
     const p = req.path;
     // 免 CSRF 路径：登录入口、token 端点、ZLM 回调（带 secret）、浏览器 CSP 报表
-    if (p === '/login' || p === '/csrf-token' || p === '/csp-report' || p.startsWith('/hook/')) return next();
+    if (p === '/login' || p === '/csrf-token' || p === '/csp-report' || p.startsWith('/hook/') || p === '/healthz' || p === '/health') return next();
     // 未登录：无身份可冒用，跳过
     if (!req.session?.user) return next();
     const cookieTok = getCookie(req, CSRF_COOKIE);

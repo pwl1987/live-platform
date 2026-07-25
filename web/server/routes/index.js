@@ -7,9 +7,11 @@ import hookRouter from './hook.js';
 import streamsRouter from './streams.js';
 import backupRouter from './backup.js';
 import settingsRouter from './settings.js';
+import healthRouter from './health.js';
 import { auth } from './_shared.js';
 
 const router = Router();
+router.use(healthRouter);
 router.use(authRouter);
 router.use(roomsRouter);
 router.use(mediaRouter);
