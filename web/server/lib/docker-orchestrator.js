@@ -55,7 +55,7 @@ async function createAndStart({ name, cmd, mounts = [], env = [] }) {
     createRes = await docker.post(`/containers/create?name=${containerName}`, body);
   } catch (e) {
     logDockerErr('create', e);
-    throw new Error(`创建容器失败: ${e.response?.data ? String(e.response.data).slice(0, 100) : e.message}`);
+    throw new Error(`创建容器失败: ${e.response?.data ? String(e.response.data).slice(0, 100) : e.message}`, { cause: e });
   }
   const id = createRes.data.Id;
   // 启动
@@ -63,7 +63,7 @@ async function createAndStart({ name, cmd, mounts = [], env = [] }) {
     await docker.post(`/containers/${id}/start`);
   } catch (e) {
     logDockerErr('start', e);
-    throw new Error(`启动容器失败: ${e.response?.data ? String(e.response.data).slice(0, 100) : e.message}`);
+    throw new Error(`启动容器失败: ${e.response?.data ? String(e.response.data).slice(0, 100) : e.message}`, { cause: e });
   }
   return { id, name: containerName };
 }

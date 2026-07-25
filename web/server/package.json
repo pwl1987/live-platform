@@ -3,10 +3,16 @@
   "version": "1.0.0",
   "description": "直播中台 Web 控制台后端 (ZLMediaKit 编排层)",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "test": "node --test",
+    "lint": "eslint .",
+    "ci": "npm run lint && npm test"
   },
   "dependencies": {
     "acorn": "^8.17.0",
@@ -20,5 +26,10 @@
     "multer": "^1.4.5-lts.1",
     "node-cron": "^3.0.3",
     "tar": "7.4.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.8.0",
+    "globals": "^17.7.0"
   }
 }

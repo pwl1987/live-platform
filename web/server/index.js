@@ -7,7 +7,7 @@ import path from 'path';
 import fs from 'fs';
 import http from 'http';
 import { fileURLToPath } from 'url';
-import routes, { auth } from './routes/index.js';
+import routes from './routes/index.js';
 import { scheduleBackups } from './lib/backup.js';
 import { restoreSwitchers } from './lib/switcher-manager.js';
 import { initPassword } from './lib/password.js';

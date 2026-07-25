@@ -69,7 +69,6 @@ function require_driver() {
   if (driver) return driver;
   if (STORE_DRIVER === 'sqlite') {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
       driver = require_driver_sync('./sqlite-store.js');
       console.log(`[store-factory] driver=sqlite path=${process.env.SQLITE_PATH || '/app/data/store.db'}`);
       return driver;
