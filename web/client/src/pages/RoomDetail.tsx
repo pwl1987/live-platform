@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col } from 'antd';
 import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined } from '@ant-design/icons';
@@ -100,12 +100,13 @@ export default function RoomDetail() {
 
 // ============ 概览：状态按钮 + 播放器 + 定时 ============
 function OverviewTab({ room, onAct, onSave }: any) {
-  const ip = window.location.hostname;
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
+  const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const addEditingField = useRoomStore((s) => s.addEditingField);
   const removeEditingField = useRoomStore((s) => s.removeEditingField);
   const playBase = resolvePlayBase({ playBaseUrl, zlmHttpPort });
+  const rtmpPush = resolvePushUrl({ app: 'live', stream: room.stream });
   const flv = `${playBase}/live/${room.stream}.flv`;
   const [schedOpen, setSchedOpen] = useState(false);
   useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
@@ -185,7 +186,7 @@ function OverviewTab({ room, onAct, onSave }: any) {
       {/* 推拉流地址 */}
       <Card title="📡 推拉流地址" className="lp-content-card" size="small" style={{ marginBottom: 16 }}>
         <Descriptions column={1} size="small">
-          <Descriptions.Item label="RTMP 推流"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>rtmp://{ip}:1935/live/{room.stream}</code></Descriptions.Item>
+          <Descriptions.Item label="RTMP 推流"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{rtmpPush}</code></Descriptions.Item>
           <Descriptions.Item label="HTTP-FLV"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{flv}</code></Descriptions.Item>
           <Descriptions.Item label="HLS"><code style={{ background: '#f5f5f5', padding: '2px 8px', borderRadius: 4 }}>{`${playBase}/live/${room.stream}/hls.m3u8`}</code></Descriptions.Item>
         </Descriptions>
@@ -214,9 +215,9 @@ function SourceTab({ room, onSave }: any) {
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState<any>(null);
   const src = room.source;
-  const ip = window.location.hostname || '127.0.0.1';
+  const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const stream = room.stream || room.id || 'livestream';
-  const pushUrl = `rtmp://${ip}:1935/live/${stream}`;
+  const pushUrl = resolvePushUrl({ app: 'live', stream });
   const copy = (text: string) => { navigator.clipboard.writeText(text); message.success('已复制'); };
 
   return (
@@ -672,20 +673,26 @@ function AudioTab({ roomId, stream, audio }: any) {
 
 // ============ 紧急切播控制台 ============
 function SwitcherTab({ roomId, stream, switcher }: any) {
-  const [mainUrl, setMainUrl] = useState(switcher?.mainUrl || `rtmp://zlm:1935/live/${stream}`);
+  const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
+  const defaultPush = resolvePushUrl({ app: 'live', stream });
+  // 默认主路地址不再硬编码 docker 内网主机名（rtmp://zlm:1935），改用后端解析的推流基址（UX-DR-01）
+  const [mainUrl, setMainUrl] = useState(switcher?.mainUrl || defaultPush);
   const [backupUrl, setBackupUrl] = useState(switcher?.backupUrl || '');
   const [slateText, setSlateText] = useState(switcher?.slateText || '信号中断 SIGNAL LOST');
   const [autoFailover, setAutoFailover] = useState(switcher?.autoFailover ?? true);
   const [current, setCurrent] = useState(switcher?.current ?? null);
   const [loading, setLoading] = useState(false);
   const { message } = App.useApp();
+  // 编辑态暂停轮询覆盖（UX-DR-02 / F-06）：用户正在输入某字段时，
+  // 父级轮询刷新带来的 switcher prop 变化不覆盖该字段的当前输入，避免打字被打断。
+  const editingRef = useRef<{ main?: boolean; backup?: boolean }>({});
 
-  // switcher prop 变化时同步状态（轮询更新）
+  // switcher prop 变化时同步状态（轮询更新），但跳过正在编辑的字段
   useEffect(() => {
     if (switcher) {
       setCurrent(switcher.current);
-      if (switcher.mainUrl) setMainUrl(switcher.mainUrl);
-      if (switcher.backupUrl !== undefined) setBackupUrl(switcher.backupUrl || '');
+      if (!editingRef.current.main && switcher.mainUrl) setMainUrl(switcher.mainUrl);
+      if (!editingRef.current.backup && switcher.backupUrl !== undefined) setBackupUrl(switcher.backupUrl || '');
     }
   }, [switcher]);
 
@@ -709,8 +716,8 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
         <>
           <Alert type="info" message="常驻 ffmpeg 同时接收主路/备路/垫片，一键切换。主路断开自动切备路/垫片。" style={{ marginBottom: 16 }} />
           <Form layout="vertical">
-            <Form.Item label="主路地址"><Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} /></Form.Item>
-            <Form.Item label="备路地址（可选）"><Input value={backupUrl} onChange={(e) => setBackupUrl(e.target.value)} placeholder="留空则故障直接切垫片" /></Form.Item>
+            <Form.Item label="主路地址"><Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} onFocus={() => { editingRef.current.main = true; }} onBlur={() => { editingRef.current.main = false; }} /></Form.Item>
+            <Form.Item label="备路地址（可选）"><Input value={backupUrl} onChange={(e) => setBackupUrl(e.target.value)} onFocus={() => { editingRef.current.backup = true; }} onBlur={() => { editingRef.current.backup = false; }} placeholder="留空则故障直接切垫片" /></Form.Item>
             <Form.Item label="垫片文字"><Input value={slateText} onChange={(e) => setSlateText(e.target.value)} /></Form.Item>
             <Form.Item label="自动故障切换"><Switch checked={autoFailover} onChange={setAutoFailover} /></Form.Item>
             <Button type="primary" size="large" loading={loading} onClick={start}>启动切播控制台</Button>
@@ -732,10 +739,10 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
           <Card type="inner" title="📡 信号源配置" size="small" style={{ marginBottom: 16 }}>
             <Form layout="vertical">
               <Form.Item label="主路地址">
-                <Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} placeholder="rtmp://主信号地址" />
+                <Input value={mainUrl} onChange={(e) => setMainUrl(e.target.value)} onFocus={() => { editingRef.current.main = true; }} onBlur={() => { editingRef.current.main = false; }} placeholder="rtmp://主信号地址" />
               </Form.Item>
               <Form.Item label={<>备路地址 <Tag color="orange" style={{ marginLeft: 4 }}>故障自动切换</Tag></>}>
-                <Input value={backupUrl} onChange={(e) => setBackupUrl(e.target.value)} placeholder="留空则故障直接切垫片（如 rtmp://备信号地址）" />
+                <Input value={backupUrl} onChange={(e) => setBackupUrl(e.target.value)} onFocus={() => { editingRef.current.backup = true; }} onBlur={() => { editingRef.current.backup = false; }} placeholder="留空则故障直接切垫片（如 rtmp://备信号地址）" />
               </Form.Item>
               <Form.Item label="垫片文字">
                 <Input value={slateText} onChange={(e) => setSlateText(e.target.value)} placeholder="信号中断 SIGNAL LOST" />
