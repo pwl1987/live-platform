@@ -3,7 +3,9 @@
 //   - internal: 同子网/本机直连用（ip 来自 SERVER_IP_INTERNAL 或 SERVER_IP）
 //   - public:   经防火墙端口映射后外网用（ip 来自 SERVER_IP_PUBLIC）
 //   - 默认兼容：取第一个非空作为 legacy 'publish'/'play'
-export function generateUrls(app, stream, params = {}) {
+import { getTuning } from './tuning.js';
+
+export function generateUrls(app, stream, params = {}, cdn = getTuning().cdn) {
   const internalIp = process.env.SERVER_IP_INTERNAL || process.env.SERVER_IP || '127.0.0.1';
   const publicIp = process.env.SERVER_IP_PUBLIC || process.env.SERVER_IP || internalIp;
   const httpPort = process.env.ZLM_HTTP_PORT_PUB || '8092';
@@ -43,6 +45,9 @@ export function generateUrls(app, stream, params = {}) {
   const publicPublish = urlsFor(publicIp);
   const publicPlay = playUrlsFor(publicIp);
 
+  // CDN 回源分发（Story 3-3）：仅当 CDN_BASE_URL 配置时生成边缘节点地址
+  const cdnUrls = buildCdnUrls(app, stream, params, cdn);
+
   return {
     // 双 IP 段（推荐用法）
     internal: {
@@ -58,5 +63,50 @@ export function generateUrls(app, stream, params = {}) {
     // 兼容旧字段：取 public 作为默认（对外推流场景更常见）
     publish: publicPublish,
     play: publicPlay,
+    // CDN 段仅在启用时出现（cdn 为 null 时整体不输出，保持源站直出语义）
+    ...(cdnUrls ? { cdn: cdnUrls } : {}),
+  };
+}
+
+// CDN 回源分发地址生成（Story 3-3 / Epic 3）
+// 消费 CDN_* 命名空间：
+//   CDN_BASE_URL  —— CDN 回源基址，空=源站直出（不生成 CDN 地址）
+//   CDN_NODES     —— 边缘节点域名列表（逗号分隔），空=仅用 CDN_BASE_URL 的 host
+//   CDN_AUTH_PARAM—— 回源鉴权 query 参数名，空=不鉴权
+// CDN 仅承载可缓存/就近的 HTTP 拉流（HLS / HTTP-FLV / HTTP-TS），不含 RTMP/RTSP/SRT/WebRTC。
+export function buildCdnUrls(app, stream, params = {}, cdn = getTuning().cdn) {
+  const base = (cdn.CDN_BASE_URL || '').trim();
+  if (!base) return null; // 空 = 源站直出，不生成 CDN 地址
+  app = app || 'live';
+  stream = stream || 'livestream';
+
+  const proto = base.startsWith('https://') ? 'https' : base.startsWith('http://') ? 'http' : 'https';
+  let baseHost = base;
+  try { baseHost = new URL(base).host; } catch { /* 非标准 URL 时回退原串 */ }
+
+  const nodesRaw = (cdn.CDN_NODES || '').trim();
+  const edges = nodesRaw
+    ? nodesRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    : baseHost
+      ? [baseHost]
+      : [];
+  if (edges.length === 0) return null;
+
+  const authParam = (cdn.CDN_AUTH_PARAM || '').trim();
+  const token = params.token || params.cdnToken || '';
+  const q = authParam && token ? `?${authParam}=${token}` : '';
+
+  const playFor = (host) => ({
+    hls: `${proto}://${host}/${app}/${stream}/hls.m3u8${q}`,
+    'http-flv': `${proto}://${host}/${app}/${stream}.flv${q}`,
+    'http-ts': `${proto}://${host}/${app}/${stream}.ts${q}`,
+  });
+
+  return {
+    enabled: true,
+    baseUrl: base,
+    authParam: authParam || null,
+    nodes: edges,
+    play: edges.map((host) => ({ node: host, ...playFor(host) })),
   };
 }

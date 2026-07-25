@@ -159,4 +159,4 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 | cdn | `CDN_NODES` | （空） | — | 边缘节点（逗号分隔） |
 | cdn | `CDN_AUTH_PARAM` | （空） | — | 回源鉴权 query 参数名 |
 
-> 调优流程：先在预发拨测 `perf.*` 基线 → 经 env 灰度调参 → `GET /api/settings/tuning` 核对生效 → 观察 §2.7 指标。3-1/3-2/3-4 分别消费 transcode / hls / cache 命名空间。
+> 调优流程：先在预发拨测 `perf.*` 基线 → 经 env 灰度调参 → `GET /api/settings/tuning` 核对生效 → 观察 §2.7 指标。3-1/3-2/3-3/3-4 分别消费 transcode / hls / cdn / cache 命名空间；`url-generator` 据此生成源站与 CDN 两套地址（`GET /api/streams/urls`）。
