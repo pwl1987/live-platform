@@ -76,14 +76,44 @@ kubectl logs deploy/live-web | grep '\[shutdown\]'
 
 ## 5. 备份与恢复
 
-- 定时备份由 `lib/backup.js` 调度；手动 `GET /api/backup/export` 导出 tar.gz。
-- 恢复：`POST /api/backup/import`（上传 tar.gz，解压到 `/`）。生产环境默认强制验签（`BACKUP_ALLOW_UNSIGNED_IMPORT=false`）。
-- 备份前确认 RSA 公钥 `config/backup-public.pem` 与离线私钥一致，避免恢复时验签失败。
+### 5.1 签名机制（防篡改 / 来源可信）
+
+备份采用 **RSA-SHA256 分离签名**：
+
+- 私钥 `BACKUP_PRIVATE_KEY`（离线保管，绝不上传、绝不进备份包）对导出 tar.gz 生成 `*.tar.gz.sig` 分离签名。
+- 公钥 `config/backup-public.pem` 部署在 web 容器内，导入时校验签名，确保备份包未被篡改且来源可信。
+- 生产环境默认 **强制验签**（`BACKUP_ALLOW_UNSIGNED_IMPORT=false`）；只有显式开启 `BACKUP_ALLOW_UNSIGNED_IMPORT=true`（应急逃生阀，见 4）才允许导入未签名包。
+- 导入还内置硬防护：**拒绝解压字节超限 / 条目数超限（防 tar 炸弹）**、**拒绝备份内含 `*.pem/*.key` 等密钥文件（KEYFILE_PROTECTED）**、**必须是 gzip**。对应拒绝原因为 `SIZE_LIMIT` / `ENTRY_LIMIT` / `KEYFILE_PROTECTED`。
+
+### 5.2 导出（自动签名）
+
+- 定时备份由 `lib/backup.js` 调度；配置 `BACKUP_PRIVATE_KEY` 指向私钥文件后，每次 `GET /api/backup/export` 导出都会自动生成配套 `.sig`。
+- 手动导出：`GET /api/backup/export`（建议导出后立即 `sha256sum` 留痕，与 `.sig` 一并离线归档）。
+
+### 5.3 导入（验签 → 恢复）
+
+1. 确认目标环境 `config/backup-public.pem` 与签名所用私钥匹配（不一致则历史签名包验签失败）。
+2. `POST /api/backup/import` 上传 `file=backup.tar.gz` + `signature=backup.tar.gz.sig`。
+3. 流程：gzip 校验 → 用公钥验签（`SIGNATURE_INVALID` 即拒绝）→ 安全解压到 `/`（路径越权/密钥文件/超限额均拦截）→ 清理临时文件。
+4. 验签失败常见原因：包被篡改、公钥私钥不匹配、签名文件与包不对应。
+
+### 5.4 密钥恢复操作（关键）
+
+| 场景 | 操作 | 说明 |
+|---|---|---|
+| **私钥可用，需重新签名** | `node bin/backup-sign.js <包.tar.gz> <私钥.pem>` | 用离线私钥对任意 tar.gz 生成 `.sig`，再用该 `.sig` 导入。日常恢复首选此路。 |
+| **公钥轮换** | 替换 `config/backup-public.pem` 为新公钥 | 旧私钥签的包将验签失败；需改用新私钥重新签名，或临时回退旧公钥。轮换后务必用新私钥对归档包重新签名。 |
+| **私钥丢失** | ① 若仅是忘了哪把私钥：用各候选私钥对归档包重新签名逐一试 `verify`；② 紧急恢复：开 `BACKUP_ALLOW_UNSIGNED_IMPORT=true` 导入（仅应急，恢复后关闭）；③ 但更稳妥是从最近一次带签名的可用备份恢复 | 私钥丢失无法"凭公钥伪造签名"，只能绕过验签或换源恢复。 |
+| **公钥损坏/缺失** | 重新下发离线保管的 `backup-public.pem` | 缺失公钥时导入会因 `NO_PUBLIC_KEY` 无法验签（路由层表现为 400）。恢复公钥即恢复验签能力。 |
+| **签名校验不过但确认包可信** | 临时 `BACKUP_ALLOW_UNSIGNED_IMPORT=true`（见 4） | 应急逃生阀，导入完成后必须关回，且需人工确认包完整性（如比对 sha256 与离线留痕）。 |
+
+> 红线：**私钥 `*.pem` 不得进入备份包本身**（会被 `KEYFILE_PROTECTED` 拒绝），且不得落到 web 容器可写路径。`config/backup-public.pem` 是公钥，可随部署分发。
 
 ## 6. 值班检查清单（每班）
 
 - [ ] `/api/health` 返回 `200` 且 `checks.zlm` / `checks.docker` 均为 ok
 - [ ] `/api/monitor` 三块指标无持续异常
 - [ ] 最近 24h 无 `level:50` 错误与未处理的优雅关闭异常
-- [ ] 备份任务最近一次成功（export 产出存在）
+- [ ] 备份任务最近一次成功（export 产出 **及 `.sig` 签名文件**存在）
+- [ ] `config/backup-public.pem` 与离线私钥匹配（可抽验一次历史包验签）
 - [ ] 私钥 `backup-private.pem` 离线保管且可用
