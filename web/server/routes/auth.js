@@ -6,7 +6,7 @@ import { auth } from './_shared.js';
 
 const router = Router();
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
   // 1. 限流检查
   const lock = checkLoginLock(ip);
@@ -14,7 +14,12 @@ router.post('/login', (req, res) => {
     return res.status(429).json({ error: '登录尝试过多，请 15 分钟后再试', retryAfter: lock.retryAfter });
   }
   // 2. 校验密码
-  const result = checkPassword((req.body || {}).password);
+  let result;
+  try {
+    result = await checkPassword((req.body || {}).password);
+  } catch (e) {
+    return res.status(500).json({ error: '密码校验失败: ' + e.message });
+  }
   if (!result.ok) {
     const fail = recordLoginFail(ip);
     if (fail.locked) return res.status(429).json({ error: '登录失败次数过多，IP 已锁定 15 分钟', retryAfter: fail.retryAfter });
@@ -31,9 +36,9 @@ router.post('/logout', (req, res) => req.session.destroy(() => res.json({ ok: tr
 router.get('/me', auth, (req, res) => res.json({ user: req.session.user }));
 
 // 修改密码
-router.post('/change-password', auth, (req, res) => {
+router.post('/change-password', auth, async (req, res) => {
   try {
-    setPassword((req.body || {}).newPassword);
+    await setPassword((req.body || {}).newPassword);
     res.json({ ok: true, msg: '密码已更新，下次登录生效' });
   } catch (e) {
     res.status(400).json({ error: e.message });
