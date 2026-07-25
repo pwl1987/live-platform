@@ -155,15 +155,9 @@ async function listManagedContainers() {
 
 // 一次性执行（信号质检探针）：运行即退出，ffprobe 结果写入挂载的 /out 目录（宿主机可读）
 // 不设置 unless-stopped，避免探针退出后被重启；输出落盘而非依赖 /wait 端点（docker-socket-proxy 未暴露）
-async function runOnce({ name, cmd, timeoutMs = 30000 }) {
-  if (!PROXY_URL || !docker) {
-    throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。');
-  }
-  const containerName = PREFIX + name;
-  await removeContainer(containerName).catch(() => {});
-
+function buildProbeSpec({ name, cmd }) {
   const qualityHost = `${process.env.HOST_CONFIG_PATH || '/home/ubuntu/live-platform/config'}/runtime/quality`;
-  const body = {
+  return {
     Image: PROJECT_IMAGE,
     Entrypoint: ['/bin/sh', '-c'],
     Cmd: [cmd],
@@ -183,7 +177,18 @@ async function runOnce({ name, cmd, timeoutMs = 30000 }) {
       NanoCpus: Math.round(FFMPEG_CPU_LIMIT * 1e9),
     },
     Env: [],
+    name: PREFIX + name,
   };
+}
+
+async function runOnce({ name, cmd, timeoutMs = 30000 }) {
+  if (!PROXY_URL || !docker) {
+    throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。');
+  }
+  const containerName = PREFIX + name;
+  await removeContainer(containerName).catch(() => {});
+
+  const body = buildProbeSpec({ name, cmd });
 
   let id;
   try {
@@ -192,7 +197,7 @@ async function runOnce({ name, cmd, timeoutMs = 30000 }) {
     await docker.post(`/containers/${id}/start`);
   } catch (e) {
     logDockerErr('runOnce create/start', e);
-    throw new Error(`探针容器启动失败: ${e.response?.data ? String(e.response.data).slice(0, 160) : e.message}`);
+    throw new Error(`探针容器启动失败: ${e.response?.data ? String(e.response.data).slice(0, 160) : e.message}`, { cause: e });
   }
 
   // 轮询等待退出（依赖 docker-socket-proxy 暴露的 inspect 端点）
@@ -223,4 +228,5 @@ export {
   PREFIX,
   buildContainerSpec,
   runOnce,
+  buildProbeSpec,
 };

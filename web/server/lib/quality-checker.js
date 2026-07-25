@@ -165,24 +165,22 @@ export async function runQualityCheck(room) {
   const outFile = `/out/${name}.json`;
   const cmd = `ffprobe -v error -print_format json -show_format -show_streams -show_error -of json "${url}" > "${outFile}" 2>&1`;
 
-  let execStatus = 'ok';
-  let raw = null;
+  let report;
   try {
     const { status } = await runOnce({ name, cmd, timeoutMs: 30000 });
-    execStatus = status === 'exited' ? 'ok' : status; // 'dead' | 'gone' | 'error'
+    const execStatus = status === 'exited' ? 'ok' : status; // 'dead' | 'gone' | 'error'
     const hostFile = path.join(QUALITY_HOST_DIR, `${name}.json`);
+    let raw = null;
     try {
       raw = JSON.parse(fs.readFileSync(hostFile, 'utf8'));
     } catch {
       raw = null;
     }
     fs.rmSync(hostFile, { force: true });
-  } catch (e) {
-    execStatus = 'error';
-    raw = null;
+    report = buildReport(room, url, raw, execStatus);
+  } catch {
+    report = buildReport(room, url, null, 'error');
   }
-
-  const report = buildReport(room, url, raw, execStatus);
   fs.writeFileSync(reportPath(room.id), JSON.stringify(report, null, 2));
   return report;
 }
