@@ -16,11 +16,17 @@ import { auth as authMgr } from '../lib/auth-manager.js';
 import { listManagedContainers } from '../lib/docker-orchestrator.js';
 import { runBackup, listBackups } from '../lib/backup.js';
 import { checkPassword, setPassword } from '../lib/password.js';
-import { checkLoginLock, recordLoginFail, clearLoginFail } from '../lib/rate-limit.js';
-import { listAudit, clearAudit } from '../lib/audit.js';
+import { checkLoginLock, recordLoginFail, clearLoginFail, rateLimit } from '../lib/rate-limit.js';
+import { listAudit, clearAudit, logAudit } from '../lib/audit.js';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { randomUUID } from 'crypto';
+import { makeFileFilter, isGzip, getUploadConfig, BACKUP_ALLOWED_EXT } from '../lib/upload-validation.js';
+import { restoreBackupFromFile, backupSignatureRequired, hasBackupPublicKey, verifyBackupSignature } from '../lib/backup-restore.js';
+import { processMediaUpload } from './media-upload.js';
+import { diskUsageRatio } from '../lib/upload-hygiene.js';
+import { errorEnvelope } from '../lib/error-envelope.js';
 
 const router = Router();
 function auth(req, res, next) {
@@ -78,27 +84,84 @@ router.get('/dashboard', auth, async (req, res) => { try { res.json(await monito
 router.get('/streams', auth, async (req, res) => { try { res.json(await zlm.getMediaList()); } catch (e) { res.status(500).json({ error: e.message }); } });
 router.get('/ffmpeg-containers', auth, async (req, res) => res.json(await listManagedContainers()));
 router.get('/auth', auth, (req, res) => res.json(authMgr.getConfig()));
-router.put('/auth', auth, (req, res) => res.json(authMgr.update(req.body)));
+router.put('/auth', auth, (req, res) => {
+  try {
+    const cfg = authMgr.update(req.body);
+    logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'token-config' }, status: 200, duration: 0, ua: req.headers['user-agent'] });
+    res.json(cfg);
+  } catch (e) {
+    if (e && e.code === 'WEAK_TOKEN') {
+      logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'token-config', result: 'deny', reason: 'WEAK_TOKEN', bad: e.bad }, status: 400, duration: 0, ua: req.headers['user-agent'] });
+      return res.status(400).json({ error: e.message, bad: e.bad });
+    }
+    res.status(400).json({ error: e.message });
+  }
+});
 router.get('/urls', auth, (req, res) => res.json(generateUrls(req.query.app || 'live', req.query.stream || 'live', { token: req.query.token })));
 
 // ===== 素材库（含角标图片）=====
 const MEDIA_DIR = process.env.MEDIA_PATH || '/app/media';
+const uploadCfg = getUploadConfig();
+
+// 安全删除临时文件（多次重试兜底，防进程崩溃残留垃圾文件）
+// 直接 unlink 并吞掉 ENOENT，避免 existsSync 先查后删的 TOCTOU 竞态
+function safeUnlink(p) {
+  if (!p) return;
+  for (let i = 0; i < 3; i++) {
+    try { fs.unlinkSync(p); return; } catch (e) { if (e.code === 'ENOENT') return; }
+  }
+}
+
+// 上传审计（结构化，便于溯源攻击；不打印二进制内容）
+function auditUpload(req, info) {
+  logAudit({
+    user: req.session?.user?.username || req.session?.user?.role,
+    role: req.session?.user?.role,
+    ip: req.ip,
+    method: req.method,
+    path: (req.baseUrl || '') + (req.path || ''),
+    body: { sec: 'upload', result: info.result, originalname: info.originalname, size: info.size, reason: info.reason || null, sub: info.sub || null, stored: info.stored || null },
+    status: info.result === 'accept' ? 200 : (info.status || 400),
+    duration: 0,
+    ua: req.headers['user-agent'],
+  });
+}
+
+// 上传拒绝文案（脱敏，不返回服务器本地路径/磁盘路径）
+function uploadDenyMessage(result) {
+  switch (result.reason) {
+    case 'TOO_LARGE': return '文件超过大小上限';
+    case 'TOTAL_TOO_LARGE': return '超过单请求总容量上限';
+    case 'DISK_FULL': return '存储水位过高，暂时拒绝上传';
+    case 'EMPTY_FILE': return '文件内容为空';
+    case 'EXECUTABLE': return '文件被拒绝：检测到可执行签名';
+    case 'TYPE_MISMATCH': return '文件被拒绝：内容类型与后缀不符';
+    default: return '文件校验失败';
+  }
+}
+
+// 内存存储：先校验再落盘，恶意文件永不写入磁盘（消除磁盘投毒时间窗）
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => {
-      const sub = req.body.type === 'overlay' ? 'overlays' : (file.mimetype.startsWith('image') ? 'images' : 'videos');
-      const dir = path.join(MEDIA_DIR, sub);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      cb(null, dir);
-    },
-    filename: (req, file, cb) => cb(null, `${Date.now()}_${Math.random().toString(36).slice(2, 8)}${path.extname(file.originalname)}`),
-  }),
-  limits: { fileSize: 2 * 1024 * 1024 * 1024 },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: uploadCfg.videoMax }, // 单文件上限取视频上限；图片超限在处理器内细分 413
+  fileFilter: makeFileFilter(uploadCfg.mediaExt, { allowCompoundExt: false }),
 });
-router.post('/media/upload', auth, upload.single('file'), (req, res) => {
+router.post('/media/upload', auth, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '未上传文件' });
-  const sub = req.body.type === 'overlay' ? 'overlays' : (req.file.mimetype?.startsWith('image') ? 'images' : 'videos');
-  res.json({ ok: true, file: req.file.filename, path: `/media/${sub}/${req.file.filename}`, size: req.file.size });
+  const result = await processMediaUpload({
+    buffer: req.file.buffer,
+    originalname: req.file.originalname,
+    mimetype: req.file.mimetype,
+    type: req.body.type,
+    mediaDir: MEDIA_DIR,
+    diskUsageFn: (dir) => diskUsageRatio(fs.statfsSync(dir)),
+  });
+  if (!result.ok) {
+    auditUpload(req, { originalname: req.file.originalname, size: req.file.size, result: 'deny', reason: result.reason, status: result.status });
+    return res.status(result.status).json(errorEnvelope(result.status, uploadDenyMessage(result), req));
+  }
+  auditUpload(req, { originalname: req.file.originalname, size: req.file.size, result: 'accept', sub: result.sub, stored: result.stored });
+  res.json({ ok: true, file: result.stored, path: result.path, size: result.size });
 });
 router.get('/media', auth, (req, res) => {
   const { type } = req.query;
@@ -290,24 +353,121 @@ router.get('/backup/export', auth, async (req, res) => {
   if (!fs.existsSync(fp)) return res.status(404).json({ error: '备份文件不存在' });
   res.download(fp, name);
 });
-// 上传恢复（multipart，字段名 file）
-const backupUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 * 1024 } });
-router.post('/backup/import', auth, backupUpload.single('file'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: '未上传备份文件' });
-  const tmp = path.join(process.env.BACKUP_DIR || '/app/backups', `restore-${Date.now()}.tar.gz`);
-  fs.writeFileSync(tmp, req.file.buffer);
-  try {
-    // 解压到 /，覆盖 config/ media/ record/ zlm-config.ini
-    const { exec } = await import('child_process');
-    const { promisify } = await import('util');
-    const execAsync = promisify(exec);
-    await execAsync(`tar -xzf ${tmp} -C /`, { timeout: 120000 });
-    fs.unlinkSync(tmp);
-    res.json({ ok: true, msg: '恢复完成，建议重启 web 服务使配置生效' });
-  } catch (e) {
-    fs.existsSync(tmp) && fs.unlinkSync(tmp);
-    res.status(500).json({ error: '恢复失败: ' + e.message });
+// 上传恢复（multipart，字段 file=备份包，可选 signature=RSA 分离签名）：磁盘存储（避免 5GB 备份占满内存导致 OOM）
+const backupUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      const dir = process.env.BACKUP_DIR || '/app/backups';
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (req, file, cb) => {
+      const isSig = file.fieldname === 'signature';
+      cb(null, `.restore-${isSig ? 'sig-' : ''}${Date.now()}-${randomUUID()}.${isSig ? 'sig' : 'tar.gz'}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.fieldname === 'signature') return cb(null, true); // 签名文件单独放行
+    makeFileFilter(BACKUP_ALLOWED_EXT, { allowCompoundExt: true })(req, file, cb); // 仅允许 .tar.gz/.tgz/.gz
+  },
+});
+router.post('/backup/import', auth, backupUpload.fields([{ name: 'file', maxCount: 1 }, { name: 'signature', maxCount: 1 }]), async (req, res) => {
+  const f = req.files?.file?.[0];
+  if (!f) return res.status(400).json({ error: '未上传备份文件' });
+
+  // 1) 限流：防止高频上传超大 tar 打满 CPU/磁盘 IO（DoS）
+  const rl = rateLimit('backup-import', parseInt(process.env.BACKUP_IMPORT_MAX || '5', 10), 60 * 60 * 1000);
+  if (!rl.allowed) {
+    safeUnlink(f.path);
+    return res.status(429).json(errorEnvelope(429, `备份导入过于频繁，请 ${rl.retryAfter}s 后再试`, req));
   }
+
+  // 2) 磁盘水位守卫：水位过高直接关闭导入，防止磁盘占满拖垮全服务（故障隔离）
+  const watermark = parseFloat(process.env.BACKUP_IMPORT_WATERMARK || '0.85');
+  try {
+    const ratio = diskUsageRatio(fs.statfsSync(process.env.BACKUP_DIR || '/app/backups'));
+    if (ratio >= watermark) {
+      safeUnlink(f.path);
+      logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'deny', reason: 'DISK_FULL' }, status: 507, duration: 0, ua: req.headers['user-agent'] });
+      return res.status(507).json(errorEnvelope(507, '存储水位过高，暂时拒绝备份导入', req));
+    }
+  } catch {
+    // 故障隔离（最大安全 posture）：水位统计失败按 fail-closed 处理，拒绝导入而非放行
+    safeUnlink(f.path);
+    logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'deny', reason: 'DISK_STAT_FAIL' }, status: 507, duration: 0, ua: req.headers['user-agent'] });
+    return res.status(507).json(errorEnvelope(507, '存储水位检测失败，暂时拒绝备份导入', req));
+  }
+
+  // 3) gzip 魔术字节校验（tar 解压前置条件，防伪装落地恶意压缩包）；只读前 512 字节，避免大备份占内存
+  let head;
+  try {
+    const fd = fs.openSync(f.path, 'r');
+    head = Buffer.alloc(512);
+    fs.readSync(fd, head, 0, 512, 0);
+    fs.closeSync(fd);
+  } catch (e) {
+    safeUnlink(f.path);
+    return res.status(400).json(errorEnvelope(400, '无法读取上传文件', req));
+  }
+  if (!isGzip(head)) {
+    safeUnlink(f.path);
+    return res.status(400).json(errorEnvelope(400, '备份文件校验失败: 非 gzip 压缩包', req));
+  }
+
+  // 4) RSA 分离签名校验（1-7 方案1：生产默认强制，显式 dev 才退出）
+  const sigFile = req.files?.signature?.[0];
+  if (backupSignatureRequired()) {
+    if (!hasBackupPublicKey()) {
+      // 生产强制但服务端未配置公钥：无法校验即拒绝，杜绝无签名备份落地
+      safeUnlink(f.path);
+      safeUnlink(sigFile?.path);
+      logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'deny', reason: 'SIGNATURE_NO_KEY' }, status: 400, duration: 0, ua: req.headers['user-agent'] });
+      return res.status(400).json(errorEnvelope(400, '备份包校验失败: 生产环境强制签名校验，但未配置 BACKUP_PUBLIC_KEY（请先用 bin/backup-sign.js --gen-keys 生成密钥对并挂载公钥）', req));
+    }
+    if (!sigFile) {
+      safeUnlink(f.path);
+      return res.status(400).json(errorEnvelope(400, '备份包校验失败: 缺少签名（生产环境禁止无签名导入）', req));
+    }
+    let sigOk = false;
+    try {
+      sigOk = verifyBackupSignature(f.path, sigFile.path);
+    } catch {
+      sigOk = false;
+    }
+    safeUnlink(sigFile?.path);
+    if (!sigOk) {
+      safeUnlink(f.path);
+      logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'deny', reason: 'SIGNATURE_INVALID' }, status: 400, duration: 0, ua: req.headers['user-agent'] });
+      return res.status(400).json(errorEnvelope(400, '备份包校验失败: 签名无效或被篡改', req));
+    }
+  } else if (sigFile) {
+    safeUnlink(sigFile.path); // 未启用强制校验时忽略附带签名
+  }
+
+  // 5) 安全解压：先 inspect 条目做路径穿越/符号链接/越权校验，通过才解压（修复 R-20）
+  const result = await restoreBackupFromFile(f.path, { unsafe: uploadCfg.unsafeTar });
+  safeUnlink(f.path);
+  if (!result.ok) {
+    logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'deny', reason: result.reason, entry: result.entry || null }, status: 400, duration: 0, ua: req.headers['user-agent'] });
+    const msg =
+      result.reason === 'OUT_OF_SCOPE' || result.reason === 'PATH_TRAVERSAL' || result.reason === 'ABSOLUTE_PATH'
+        ? '备份包校验失败: 含越权或路径穿越条目'
+        : result.reason === 'SPECIAL_FILE'
+          ? '备份包校验失败: 含符号链接/设备文件等特殊条目'
+          : result.reason === 'SIZE_LIMIT' || result.reason === 'ENTRY_LIMIT'
+            ? '备份包校验失败: 超出解压容量/文件数上限（疑似 tar 炸弹）'
+            : result.reason === 'EXTRACT_TIMEOUT'
+              ? '备份包解压超时（疑似畸形 tar）'
+              : result.reason === 'DANGEROUS_CONTENT'
+                ? `备份包校验失败: 含可疑可执行文件(${result.ext || ''})`
+                : result.reason === 'KEYFILE_PROTECTED'
+                  ? `备份包校验失败: 试图覆盖密钥文件(${result.entry || ''})`
+                  : '备份恢复失败';
+    return res.status(400).json(errorEnvelope(400, msg, req));
+  }
+  logAudit({ user: req.session?.user?.role, role: req.session?.user?.role, ip: req.ip, method: req.method, path: req.originalUrl, body: { sec: 'backup-import', result: 'accept', entries: result.entries?.length || 0 }, status: 200, duration: 0, ua: req.headers['user-agent'] });
+  res.json({ ok: true, msg: '恢复完成，建议重启 web 服务使配置生效' });
 });
 
 // 审计日志查看

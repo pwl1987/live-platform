@@ -1,15 +1,32 @@
 // 直播中台 Web 控制台后端入口
 import express from 'express';
 import session from 'express-session';
+import helmet from 'helmet';
 import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
+import http from 'http';
 import { fileURLToPath } from 'url';
 import routes, { auth } from './routes/index.js';
 import { scheduleBackups } from './lib/backup.js';
 import { restoreSwitchers } from './lib/switcher-manager.js';
 import { initPassword } from './lib/password.js';
+import { getSessionSecret } from './lib/session-secret.js';
+import { buildCorsOptions } from './lib/cors-config.js';
+import {
+  buildHelmetOptions,
+  buildCspString,
+  getCspHeaderName,
+  getHstsString,
+  buildSessionCookie,
+  getSecurityPosture,
+  cookieSecureProdWarning,
+  createCspReportHandler,
+} from './lib/security-headers.js';
 import { logAudit } from './lib/audit.js';
+import { requestIdMiddleware, errorEnvelope, httpStatusFromError } from './lib/error-envelope.js';
+import { scheduleUploadHygiene } from './lib/upload-hygiene.js';
+import { startRestoreTempReaper } from './lib/backup-restore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -19,35 +36,72 @@ const CSRF_ENABLED = process.env.CSRF_ENABLED === 'true';
 // 首次启动：初始化密码（自动生成或读 db）
 initPassword();
 
-// 信任代理（Docker 内 nginx/反代必须开）
+// 安全启动自检：检测并清理/拦截默认/弱 token（1-7 路径穿越与 token 清理 hardening）
+// 生产环境(TOKEN_WEAK_FAIL_FAST)发现弱 token 直接拒绝启动；非生产则清理并告警
+// 明文 token 落盘前统一哈希，杜绝配置文件泄露即被盗
+try {
+  const { enforceWeakTokens, migrateTokensToHash } = await import('./lib/auth-manager.js');
+  const r = enforceWeakTokens();
+  if (r.action === 'fail') {
+    console.error('[SEC-TOKEN][FATAL] 因存在默认/弱 token 拒绝启动');
+    process.exit(1);
+  }
+  migrateTokensToHash();
+} catch (e) {
+  console.error('[SEC-TOKEN][WARN] 弱 token 自检跳过: ' + e.message);
+}
+
+// 信任代理（Docker 内 nginx/反代必须开；Cookie secure='auto' 依赖 req.secure）
 app.set('trust proxy', 1);
 
-// 安全响应头（helmet 一行搞定 CSP/HSTS/X-Frame-Options/X-Content-Type-Options）
+// 请求 ID（审计/错误溯源；修复审计日志 req.id 长期为 undefined）
+app.use(requestIdMiddleware);
+
+// 安全响应头：helmet 接管除 CSP 外的防护头（X-Frame-Options/X-Content-Type-Options/Referrer/Permissions/COOP/COEP）
+app.use(helmet(buildHelmetOptions()));
+// CSP 预编译字符串（启动期生成一次，请求期零拼接）+ HSTS 自适应（仅 HTTPS 下发）
+const cspString = buildCspString();
+const cspHeader = getCspHeaderName();
+const hstsString = getHstsString();
 app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  // CSP：允许 inline style（Ant Design 需要）和 ws（ZLM 拉流）
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; frame-ancestors 'none';");
+  res.setHeader(cspHeader, cspString);
+  if (req.secure) res.setHeader('Strict-Transport-Security', hstsString);
   next();
 });
 
-// 中间件
-app.use(cors({ origin: true, credentials: true }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+// CSP 违规上报（浏览器 report-uri 回调；公开，无需登录；限流防日志洪泛）
+app.post('/api/csp-report', express.json({ type: () => true, limit: '4kb' }), createCspReportHandler());
+
+
+// 中间件（CORS 白名单：默认仅同源，杜绝 origin:true 反射任意域）
+// 生产环境若误开 CORS_ALLOW_ALL=true 会抛错并终止启动（防恢复任意来源反射漏洞）
+let corsOptions;
+try {
+  corsOptions = buildCorsOptions();
+} catch (e) {
+  console.error(`[SEC-CORS][FATAL] ${e.message}`);
+  process.exit(1);
+}
+app.use(cors(corsOptions));
+// 请求体上限收紧（JSON / urlencoded 独立开关；默认 1mb，防大请求耗尽资源）：
+// 备份导入为 multipart（multer 独立 5GB 上限，不受此限）。超大普通请求返回 413 信封。
+const bodyJsonLimit = process.env.BODY_LIMIT_JSON || process.env.BODY_LIMIT || '1mb';
+const bodyUrlLimit = process.env.BODY_LIMIT_URLENCODED || process.env.BODY_LIMIT || '1mb';
+app.use(express.json({ limit: bodyJsonLimit }));
+app.use(express.urlencoded({ extended: true, limit: bodyUrlLimit }));
+// 加载会话密钥：严格模式下弱密钥/缺失会抛错并终止启动（防止可预测签名密钥）
+let sessionSecret;
+try {
+  sessionSecret = getSessionSecret();
+} catch (e) {
+  console.error(`[SEC-SESSION-SECRET][FATAL] ${e.message}`);
+  process.exit(1);
+}
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'live-platform-secret-' + Date.now(),
+  secret: sessionSecret, // 强制随机 + 持久化，杜绝可预测的 Date.now() 兜底
   resave: false,
   saveUninitialized: false,
-  cookie: {
-    maxAge: 24 * 60 * 60 * 1000, // 1 天
-    httpOnly: true,
-    sameSite: 'lax',           // CSRF 弱防护（浏览器级别）
-    secure: false,             // 后端裸跑 HTTP，留 false；反代后改 true
-  },
+  cookie: buildSessionCookie(), // HttpOnly 强制 true；sameSite/secure 自适应（security-headers.js）
 }));
 
 // 审计日志中间件（写操作 + 关键读）
@@ -99,20 +153,31 @@ if (fs.existsSync(CLIENT_DIST)) {
 
 // 统一 404（/api/* 未匹配的路径）
 app.use('/api', (req, res) => {
-  res.status(404).json({ error: 'Not Found', path: req.path, requestId: req.id });
+  res.status(404).json(errorEnvelope(404, 'Not Found', req));
 });
 
-// 全局错误处理
+// 全局错误处理（body 超限 413 / multer 错误 / 未捕获异常 → 统一信封）
 app.use((err, req, res, next) => {
-  console.error('[error]', err.message);
-  res.status(500).json({ error: err.message || 'Internal Server Error' });
+  const status = httpStatusFromError(err);
+  console.error(`[error] ${status} ${req.method} ${req.originalUrl}: ${err.message}`);
+  res.status(status).json(errorEnvelope(status, err.message || 'Internal Server Error', req));
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+// 请求头总大小上限（防超大 Header 触发内存溢出；默认 16KB 与 Node 默认值对齐，可收紧）
+const MAX_HEADER_SIZE = parseInt(process.env.MAX_HEADER_SIZE || '16384', 10);
+const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE }, app);
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`[live-platform] Web 控制台启动: http://0.0.0.0:${PORT}`);
   console.log(`[live-platform] ZLM: ${process.env.ZLM_HOST}:${process.env.ZLM_API_PORT}`);
   console.log(`[live-platform] 静态目录: ${CLIENT_DIST} (${fs.existsSync(CLIENT_DIST) ? '存在' : '不存在'})`);
   console.log(`[live-platform] CSRF: ${CSRF_ENABLED ? '已启用' : '未启用（依赖 SameSite=Lax）'}`);
+  console.log(`[live-platform] CORS 策略: ${corsOptions.summary || 'UNKNOWN'}`);
+  console.log(`[live-platform] 安全态势: ${getSecurityPosture()}`);
+  console.log(`[live-platform] Body 上限: JSON=${bodyJsonLimit} urlencoded=${bodyUrlLimit} | Header=${MAX_HEADER_SIZE}B`);
+  const cookieWarn = cookieSecureProdWarning();
+  if (cookieWarn) console.warn(cookieWarn);
   scheduleBackups();
   restoreSwitchers();
+  scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
+  startRestoreTempReaper(); // 清理残留解压临时目录，防止 inode/磁盘耗尽
 });

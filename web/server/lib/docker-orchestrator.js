@@ -1,10 +1,13 @@
-// Docker 容器编排器 - 通过 docker.sock 动态创建/停止/删除 ffmpeg 容器
+// Docker 容器编排器 - 经 docker-socket-proxy 动态创建/停止/删除 ffmpeg 容器
 // 用于：假直播、插播、转码（ZLM 原生不支持的编排场景）
 import axios from 'axios';
 import fs from 'fs';
 
-const DOCKER_SOCK = '/var/run/docker.sock';
-const docker = axios.create({ socketPath: DOCKER_SOCK, timeout: 15000 });
+const PROXY_URL = process.env.DOCKER_PROXY_URL;
+if (!PROXY_URL) {
+  throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。请经 docker-socket-proxy 暴露受限 API。');
+}
+const docker = axios.create({ baseURL: PROXY_URL, timeout: 15000 });
 const PROJECT_IMAGE = process.env.FFMPEG_IMAGE || 'live-platform-ffmpeg:latest';
 // compose 项目网络名（docker compose 默认 <目录名>_default）
 const NETWORK = process.env.DOCKER_NETWORK || 'live-platform_default';
@@ -26,7 +29,7 @@ async function createAndStart({ name, cmd, mounts = [], env = [] }) {
   await removeContainer(containerName).catch(() => {});
 
   const allMounts = [
-    // 素材库（只读）- 用宿主机路径（docker.sock 创建容器需要宿主机路径）
+    // 素材库（只读）- 用宿主机绝对路径挂载（docker-orchestrator 创建容器需要宿主机路径）
     { Type: 'bind', Source: process.env.HOST_MEDIA_PATH || '/home/ubuntu/live-platform/media', Target: '/media', ReadOnly: true },
     // 录制目录（可写）
     { Type: 'bind', Source: process.env.HOST_RECORD_PATH || '/home/ubuntu/live-platform/data/record', Target: '/record' },

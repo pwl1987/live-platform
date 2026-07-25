@@ -1,6 +1,12 @@
 // 角标管理 - 全局角标库 + ffmpeg overlay/drawtext 滤镜生成
 // 4 种角标：台标Logo(图片) / 滚动字幕(跑马灯) / 文字条(标题时间) / 提示标(LIVE/倒计时)
 import { createCrudStore } from './store.js';
+import { escapeFilterText } from './ffmpeg-safe.js';
+
+// drawtext 颜色值白名单（防 : 破坏 filter 图）
+function safeColor(c, fallback) {
+  return (typeof c === 'string' && /^[#a-zA-Z0-9@.()% ]+$/.test(c)) ? c : fallback;
+}
 
 // 全局角标库
 const store = createCrudStore('overlays.json', []);
@@ -63,16 +69,16 @@ export function buildOverlayFilter(enabledOverlays) {
     } else if (ov.type === 'ticker') {
       // 滚动字幕（跑马灯）：drawtext + x 随时间滚动
       const speed = cfg.speed || 100; // 像素/秒
-      const text = (cfg.text || '').replace(/'/g, "\\'").replace(/:/g, '\\:');
-      filters.push(`[${prevLabel}]drawtext=text='${text}':fontsize=36:fontcolor=${cfg.color || 'white'}:box=1:boxcolor=${cfg.bgcolor || 'black@0.7'}:boxborderw=10:x='if(lt(t,((W+w)/${speed})+1),W-w-mod(t*${speed}\\,W+w),W-w)':y='H-h-30'[${outLabel}]`);
+      const text = escapeFilterText(cfg.text || '');
+      filters.push(`[${prevLabel}]drawtext=text='${text}':fontsize=36:fontcolor=${safeColor(cfg.color, 'white')}:box=1:boxcolor=${safeColor(cfg.bgcolor, 'black@0.7')}:boxborderw=10:x='if(lt(t,((W+w)/${speed})+1),W-w-mod(t*${speed}\\,W+w),W-w)':y='H-h-30'[${outLabel}]`);
       prevLabel = outLabel;
     } else if (ov.type === 'textbar') {
       // 文字条：静态文字（支持 {time} 实时时间变量）
-      let text = (cfg.text || '').replace(/'/g, "\\'").replace(/:/g, '\\:');
+      let text = escapeFilterText(cfg.text || '');
       // ffmpeg drawtext 支持 localtime 做实时时钟
       text = text.replace('{time}', '%{localtime}');
       const yPos = cfg.position === 'top' ? '20' : 'H-h-20';
-      filters.push(`[${prevLabel}]drawtext=text='${text}':fontsize=40:fontcolor=${cfg.color || 'white'}:box=1:boxcolor=${cfg.bgcolor || 'black@0.6'}:boxborderw=15:x=(W-w)/2:y=${yPos}[${outLabel}]`);
+      filters.push(`[${prevLabel}]drawtext=text='${text}':fontsize=40:fontcolor=${safeColor(cfg.color, 'white')}:box=1:boxcolor=${safeColor(cfg.bgcolor, 'black@0.6')}:boxborderw=15:x=(W-w)/2:y=${yPos}[${outLabel}]`);
       prevLabel = outLabel;
     } else if (ov.type === 'badge') {
       // 提示标（LIVE 红点+文字 / 倒计时）

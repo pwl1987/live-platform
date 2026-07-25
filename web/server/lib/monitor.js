@@ -7,7 +7,10 @@ import fs from 'fs';
 import axios from 'axios';
 import * as zlm from './zlm-client.js';
 
-const DOCKER_SOCK = '/var/run/docker.sock';
+const PROXY_URL = process.env.DOCKER_PROXY_URL;
+if (!PROXY_URL) {
+  throw new Error('[monitor] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。');
+}
 
 // 读取 /proc/stat 计算 CPU 使用率（需要上一次采样）
 let lastCpu = null;
@@ -55,16 +58,11 @@ export function getHostStats() {
   };
 }
 
-// 通过 docker.sock 的 stats API 获取容器资源
+// 经 docker-socket-proxy 的 stats API 获取容器资源
 // 不用流式，用 stream=false 一次性返回
 async function getContainerStats(name) {
   try {
-    const res = await axios({
-      socketPath: DOCKER_SOCK,
-      method: 'get',
-      url: `/containers/${name}/stats?stream=false`,
-      timeout: 5000,
-    });
+    const res = await axios.get(`${PROXY_URL}/containers/${name}/stats?stream=false`, { timeout: 5000 });
     const d = res.data;
     // 计算 CPU%
     const cpuDelta = d.cpu_stats.cpu_usage.total_usage - d.precpu_stats.cpu_usage.total_usage;

@@ -15,6 +15,7 @@ web/client/coverage/
 
 # Sensitive runtime config (contains passwords / generated ZLM secret)
 config/password.json
+config/session-secret.json
 config/zlm-config.ini
 zlm/conf/config.ini
 
@@ -30,6 +31,20 @@ config/runtime/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# ---------- Local runtime config (dev secret copy) ----------
+web/server/config/
+
+# ---------- BMAD / agent metadata (not business code) ----------
+_bmad/
+_bmad-output/
+.agents/
+.claude/
+agent/
+skills-lock.json
+
+# ---------- BMAD ----------
+.codebuddy/
 
 # ---------- OS / Editor ----------
 .DS_Store

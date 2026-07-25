@@ -6,10 +6,10 @@ import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
 
 const STATUS_META: any = {
-  pending: { label: '未开始', color: 'default', desc: '房间已创建，等待配置就绪' },
-  ready: { label: '预直播', color: 'processing', desc: '已就绪，正在推送垫片预告，观众可拉流' },
-  live: { label: '直播中', color: 'success', desc: '正式直播中' },
-  ended: { label: '已结束', color: 'error', desc: '本场已结束，可重新准备' },
+  pending: { label: '未开始', color: 'default', dot: 'pending', text: '#64748b', desc: '房间已创建，等待配置就绪' },
+  ready:   { label: '预直播', color: 'processing', dot: 'ready', text: '#3b82f6', desc: '已就绪，正在推送垫片预告，观众可拉流' },
+  live:    { label: '直播中', color: 'success', dot: 'live', text: '#10b981', desc: '正式直播中' },
+  ended:   { label: '已结束', color: 'error', dot: 'ended', text: '#ef4444', desc: '本场已结束，可重新准备' },
 };
 
 export default function RoomDetail() {

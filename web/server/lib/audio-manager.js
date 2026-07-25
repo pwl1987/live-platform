@@ -5,9 +5,6 @@
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
 import { spawn } from 'child_process';
 import { loadRuntime, saveRuntime, deleteRuntime } from './runtime-store.js';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-const execAsync = promisify(exec);
 
 // 监控器配置
 const MONITOR_CONFIG = {

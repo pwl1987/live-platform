@@ -3,10 +3,8 @@
 // 保留最近 N 份（默认 7 份，按天滚动）
 import fs from 'fs';
 import path from 'path';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-
-const execAsync = promisify(exec);
+import { runChild } from './ffmpeg-safe.js';
+import { signBackupFile } from './backup-restore.js';
 
 // 容器内路径 → 宿主机路径映射（与 docker-compose 一致）
 const CONFIG_DIR = process.env.CONFIG_PATH || '/app/config';        // 容器内业务配置
@@ -42,12 +40,24 @@ export async function runBackup({ silent = false } = {}) {
     catch { }
   }
   if (sources.length === 0) throw new Error('没有可备份的数据源');
-  const cmd = `tar -czf ${file} -C / ${sources.map((s) => `'${s}'`).join(' ')}`;
+  // 排除持久化的会话密钥，防止密钥随备份包泄露（与 password.json 同策略）
+  const cmd = ['tar', '-czf', file, '--exclude=app/config/session-secret.json', '-C', '/', ...sources];
   try {
-    const { stderr } = await execAsync(cmd, { timeout: 120000 });
+    const { stderr } = await runChild('tar', cmd, { timeout: 120000 });
     if (stderr && !silent) console.warn('[backup] tar stderr:', stderr.slice(0, 200));
     const size = fs.statSync(file).size;
     if (!silent) console.log(`[backup] 备份完成: ${file} (${(size / 1024).toFixed(1)} KB)`);
+    // 可选：配置 BACKUP_PRIVATE_KEY 时对备份包生成 RSA-SHA256 分离签名（防篡改）
+    if (process.env.BACKUP_PRIVATE_KEY) {
+      try {
+        const pem = fs.readFileSync(process.env.BACKUP_PRIVATE_KEY, 'utf-8');
+        const sig = signBackupFile(file, pem);
+        fs.writeFileSync(`${file}.sig`, sig);
+        if (!silent) console.log(`[backup] 已生成签名: ${file}.sig`);
+      } catch (e) {
+        console.error('[backup] 签名失败:', e.message);
+      }
+    }
     await prune();
     return { file, size };
   } catch (e) {

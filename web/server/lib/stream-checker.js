@@ -1,15 +1,12 @@
 // 拉流有效性检测 - 用 ffmpeg 实际拉流几秒验证
-import { exec } from 'child_process';
-import { promisify } from 'util';
-const execAsync = promisify(exec);
+import { safeProbeStream } from './ffmpeg-safe.js';
 
 // 检测拉流地址是否有效
 // 返回 { valid, info, error }
 export async function checkStream(url, timeoutMs = 8000) {
-  // 用 ffprobe 探测（比 ffmpeg 轻），限时
-  const cmd = `ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,r_frame_rate,bit_rate -of json -rw_timeout ${timeoutMs * 1000} "${url}"`;
+  // 用 ffprobe 探测（比 ffmpeg 轻），限时；URL 校验 + 数组传参统一由 safeProbeStream 处理
   try {
-    const { stdout } = await execAsync(cmd, { timeout: timeoutMs + 3000 });
+    const stdout = await safeProbeStream(url, { timeoutMs });
     const data = JSON.parse(stdout);
     const streams = data.streams || [];
     if (streams.length === 0) return { valid: false, error: '无媒体流' };

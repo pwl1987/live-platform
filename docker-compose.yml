@@ -29,6 +29,35 @@ services:
     environment:
       - MODE=standalone
 
+  # ========== Docker Socket 只读代理（E-01 收敛：禁止 web 直连 raw docker.sock）==========
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.1.8   # 建议 Epic 6 阶段 pin 到 digest
+    container_name: docker-socket-proxy
+    restart: always
+    environment:
+      CONTAINERS: 1          # 主开关：开放 /containers 路由组
+      CONTAINERS_CREATE: 1   # 创建（假直播/插播/转码等）
+      CONTAINERS_START: 1    # 启动
+      CONTAINERS_STOP: 1     # 停止
+      CONTAINERS_DELETE: 1   # 删除（removeContainer force）
+      CONTAINERS_INSPECT: 1  # 状态查询
+      CONTAINERS_LIST: 1     # listManagedContainers + monitor
+      CONTAINERS_STATS: 1    # monitor 容器资源
+      IMAGES: 1              # 主开关
+      IMAGES_LIST: 1         # 镜像列表
+      GET: 1                 # 默认已开，显式声明
+      POST: 1                # create/start 走 POST
+      DELETE: 1              # removeContainer 走 DELETE
+      # 其余全部默认 0（exec/volumes/networks/info/system/swarm... 一律拒绝）
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # 代理侧只读挂载
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:2375/containers/json || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
   # ========== Web 控制台（React + Node.js 合一）==========
   web:
     build: ./web
@@ -43,8 +72,6 @@ services:
       - ./media:/app/media
       # 录制文件（列表展示/下载）
       - ./data/record:/app/data/record:ro
-      # docker.sock - 用于按需编排 ffmpeg 容器（假直播/插播/转码）
-      - /var/run/docker.sock:/var/run/docker.sock
       # ZLM 配置文件（读取动态 secret）
       - ./zlm/conf/config.ini:/app/config/zlm-config.ini:ro
       # 备份输出目录（定时备份+手动导出都写这里）
@@ -67,6 +94,12 @@ services:
       - RECORD_PATH=/app/data/record
       - BACKUP_DIR=/app/backups
       - BACKUP_KEEP=7
+      # ===== 备份包 RSA 分离签名（1-7 方案1：生产默认强制签名校验）=====
+      # 启用步骤：在宿主机执行 `node web/server/bin/backup-sign.js --gen-keys`，
+      # 将生成的公钥（如 config/backup-public.pem）只读挂载进容器，并反注释下行：
+      #   - BACKUP_PUBLIC_KEY=/app/config/backup-public.pem
+      # 私钥（config/backup-private.pem）用于定时备份自动签名；请勿随备份包恢复（已禁止 .pem 恢复）。
+      # 未配置 BACKUP_PUBLIC_KEY 且非 dev 时，/api/backup/import 将拒绝所有导入。
       # 存储后端：json（默认） | sqlite（Node 24 原生 node:sqlite）
       - STORE_DRIVER=${STORE_DRIVER:-json}
       - SQLITE_PATH=${SQLITE_PATH:-/app/data/store.db}
@@ -75,7 +108,10 @@ services:
       - HOST_RECORD_PATH=/home/ubuntu/live-platform/data/record
       - HOST_CONFIG_PATH=/home/ubuntu/live-platform/config
       - DOCKER_NETWORK=live-platform_default
+      # E-01：经 docker-socket-proxy 暴露受限 Docker API，禁止挂载 raw socket
+      - DOCKER_PROXY_URL=http://docker-socket-proxy:2375
     depends_on:
+      - docker-socket-proxy
       - zlm
 
 # 自定义网络（容器间通过服务名互访）

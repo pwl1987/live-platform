@@ -22,8 +22,6 @@ async function startProxy(source) {
   // UDP/UDP组播: ZLM原生不支持, 用 addFFmpegSource 兜底
   if (type === 'udp' || type === 'udp_multicast') {
     const dst = `rtmp://127.0.0.1:1935/${app}/${stream}`;
-    // ffmpeg 拉 UDP 推 RTMP
-    const ffmpegUrl = `"ffmpeg -i '${url}' -c copy -f flv ${dst}"`;
     const res = await zlm.addFFmpegSource({
       src_url: url,
       dst_url: dst,

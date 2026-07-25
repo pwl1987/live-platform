@@ -2,18 +2,20 @@
 // 架构：常驻 ffmpeg 进程，输入3路（主路/备路/垫片），用 streamselect+zmq 动态切换
 // zmqsend 发命令切换 map: 0=主路 1=备路 2=垫片
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { runChild, safeProbeStream, escapeFilterText, validateRoomStreamName } from './ffmpeg-safe.js';
 import { loadRuntime, saveRuntime, deleteRuntime } from './runtime-store.js';
-const execAsync = promisify(exec);
+
+// 切播目标枚举（禁止外部直接传原始参数，先映射校验）
+const SWITCH_TARGETS = { MAIN: 0, BACKUP: 1, SLATE: 2 };
+const SWITCH_TARGET_VALUES = new Set(Object.values(SWITCH_TARGETS));
 
 // 当前各房间的切播状态
 const switcherStates = new Map(); // roomStream → { current: 0|1|2, autoFailover: bool, monitor }
 
 // 生成垫片信号（彩条 + "信号中断" 文字 + 1kHz 测试音）
 function buildSlateFilter(text = '信号中断 SIGNAL LOST') {
-  // 返回 lavfi 输入的 filter 描述
-  const safeText = text.replace(/'/g, "\\'").replace(/:/g, '\\:');
+  // 返回 lavfi 输入的 filter 描述；统一走 escapeFilterText（转义顺序正确，覆盖反斜杠）
+  const safeText = escapeFilterText(text);
   return {
     video: `smptebars=size=1280x720:rate=25,drawtext=text='${safeText}':fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6:x=(w-text_w)/2:y=(h-text_h)/2`,
     audio: 'sine=frequency=1000:sample_rate=48000',
@@ -26,6 +28,7 @@ function buildSlateFilter(text = '信号中断 SIGNAL LOST') {
 // slateText: 垫片文字
 // outStream: 输出流名
 export async function startSwitcher(roomStream, opts = {}) {
+  validateRoomStreamName(roomStream); // 输出流名/容器名白名单
   const { mainUrl, backupUrl, slateText, autoFailover = true } = opts;
   if (!mainUrl) throw new Error('需要主路地址');
   const outUrl = `rtmp://zlm:1935/live/${roomStream}_pgm`; // 节目输出流
@@ -68,13 +71,18 @@ export async function startSwitcher(roomStream, opts = {}) {
 // zmqsend 切换命令
 async function zmqSwitch(roomStream, target) {
   // target: 0=主 1=备 2=垫片
-  const container = `lp-switch-${roomStream}`;
+  const container = `lp-switch-${validateRoomStreamName(roomStream)}`;
+  const targetNum = Number(target);
+  if (!SWITCH_TARGET_VALUES.has(targetNum)) throw new Error(`非法的切播目标: ${target}`);
   try {
     // 在切播容器内执行 zmqsend（需要 ffmpeg 带 zmq 支持）
-    // 通过 docker exec 发送
-    await execAsync(`docker exec ${container} sh -c "echo 'streamselect@vsel map ${target}' | zmqsend 2>/dev/null; echo 'astreamselect@asel map ${target}' | zmqsend 2>/dev/null"`, { timeout: 3000 });
+    // 通过 docker exec 发送；target 严格 ∈ {0,1,2}（枚举），container 经白名单，
+    // sh -c 仅保留于 zmqsend 管道复合逻辑（不得已情形）：脚本为「静态字符串」，
+    // target 经环境变量 TARGET 注入（绝不在 JS 层插值到 shell 命令字符串）
+    const script = `echo 'streamselect@vsel map '"$TARGET" | zmqsend 2>/dev/null; echo 'astreamselect@asel map '"$TARGET" | zmqsend 2>/dev/null`;
+    await runChild('docker', ['exec', '-e', `TARGET=${targetNum}`, container, 'sh', '-c', script], { timeout: 3000 });
     const state = switcherStates.get(roomStream);
-    if (state) state.current = target;
+    if (state) state.current = targetNum;
     console.log(`[switcher] ${roomStream} 切到 ${['主路', '备路', '垫片'][target]}`);
     return true;
   } catch (e) {
@@ -99,8 +107,8 @@ function startFailoverMonitor(roomStream) {
   if (!state) return;
   const timer = setInterval(async () => {
     try {
-      // 用 ffprobe 探测主路是否存活
-      await execAsync(`ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "${state.mainUrl}"`, { timeout: 5000 });
+      // 用 ffprobe 探测主路是否存活（走统一加固封装：校验+原生超时+SSRF 防护）
+      await safeProbeStream(state.mainUrl, { timeoutMs: 5000 });
       // 主路恢复，切回主路
       if (state.current !== 0) {
         console.log(`[switcher] ${roomStream} 主路恢复，切回主路`);
