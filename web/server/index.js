@@ -10,6 +10,8 @@ import http from 'http';
 import { fileURLToPath } from 'url';
 import routes from './routes/index.js';
 import { auth, csrfProtection, CSRF_COOKIE, issueCsrfToken } from './routes/_shared.js';
+import pinoHttp from 'pino-http';
+import { logger } from './lib/logger.js';
 import { scheduleBackups } from './lib/backup.js';
 import { restoreSwitchers } from './lib/switcher-manager.js';
 import { initPassword } from './lib/password.js';
@@ -45,12 +47,12 @@ try {
   const { enforceWeakTokens, migrateTokensToHash } = await import('./lib/auth-manager.js');
   const r = enforceWeakTokens();
   if (r.action === 'fail') {
-    console.error('[SEC-TOKEN][FATAL] 因存在默认/弱 token 拒绝启动');
+    logger.error('[SEC-TOKEN][FATAL] 因存在默认/弱 token 拒绝启动');
     process.exit(1);
   }
   migrateTokensToHash();
 } catch (e) {
-  console.error('[SEC-TOKEN][WARN] 弱 token 自检跳过: ' + e.message);
+  logger.error({ err: e.message }, '[SEC-TOKEN][WARN] 弱 token 自检跳过');
 }
 
 // 信任代理（Docker 内 nginx/反代必须开；Cookie secure='auto' 依赖 req.secure）
@@ -58,6 +60,13 @@ app.set('trust proxy', 1);
 
 // 请求 ID（审计/错误溯源；修复审计日志 req.id 长期为 undefined）
 app.use(requestIdMiddleware);
+// 结构化访问日志（pino-http，复用 req.id 关联请求链路；敏感头经 logger redact 脱敏）
+// customProps 把 reqId 注入每条请求日志（AC: 每条日志含 requestId，便于链路关联）
+app.use(pinoHttp({
+  logger,
+  genReqId: (req) => req.id,
+  customProps: (req) => ({ reqId: req.id }),
+}));
 
 // 安全响应头：helmet 接管除 CSP 外的防护头（X-Frame-Options/X-Content-Type-Options/Referrer/Permissions/COOP/COEP）
 app.use(helmet(buildHelmetOptions()));
@@ -81,7 +90,7 @@ let corsOptions;
 try {
   corsOptions = buildCorsOptions();
 } catch (e) {
-  console.error(`[SEC-CORS][FATAL] ${e.message}`);
+  logger.error(`[SEC-CORS][FATAL] ${e.message}`);
   process.exit(1);
 }
 app.use(cors(corsOptions));
@@ -97,7 +106,7 @@ let sessionSecret;
 try {
   sessionSecret = getSessionSecret();
 } catch (e) {
-  console.error(`[SEC-SESSION-SECRET][FATAL] ${e.message}`);
+  logger.error(`[SEC-SESSION-SECRET][FATAL] ${e.message}`);
   process.exit(1);
 }
 app.use(session({
@@ -159,7 +168,7 @@ if (fs.existsSync(CLIENT_DIST)) {
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });
 } else {
-  console.warn('[warn] React 构建产物不存在，仅运行 API 模式。请先构建前端。');
+  logger.warn('[warn] React 构建产物不存在，仅运行 API 模式。请先构建前端。');
   app.get('/', (req, res) => res.json({ ok: true, msg: 'API 模式（前端未构建）', api: '/api' }));
 }
 
@@ -169,9 +178,9 @@ app.use('/api', (req, res) => {
 });
 
 // 全局错误处理（body 超限 413 / multer 错误 / 未捕获异常 → 统一信封）
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   const status = httpStatusFromError(err);
-  console.error(`[error] ${status} ${req.method} ${req.originalUrl}: ${err.message}`);
+  logger.error({ status, method: req.method, url: req.originalUrl, err: err.message }, '[http-error]');
   res.status(status).json(errorEnvelope(status, err.message || 'Internal Server Error', req));
 });
 
@@ -179,15 +188,15 @@ app.use((err, req, res, next) => {
 const MAX_HEADER_SIZE = parseInt(process.env.MAX_HEADER_SIZE || '16384', 10);
 const server = http.createServer({ maxHeaderSize: MAX_HEADER_SIZE }, app);
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[live-platform] Web 控制台启动: http://0.0.0.0:${PORT}`);
-  console.log(`[live-platform] ZLM: ${process.env.ZLM_HOST}:${process.env.ZLM_API_PORT}`);
-  console.log(`[live-platform] 静态目录: ${CLIENT_DIST} (${fs.existsSync(CLIENT_DIST) ? '存在' : '不存在'})`);
-  console.log(`[live-platform] CSRF: ${CSRF_ENABLED ? '已启用' : '未启用（依赖 SameSite=Lax）'}`);
-  console.log(`[live-platform] CORS 策略: ${corsOptions.summary || 'UNKNOWN'}`);
-  console.log(`[live-platform] 安全态势: ${getSecurityPosture()}`);
-  console.log(`[live-platform] Body 上限: JSON=${bodyJsonLimit} urlencoded=${bodyUrlLimit} | Header=${MAX_HEADER_SIZE}B`);
+  logger.info(`[live-platform] Web 控制台启动: http://0.0.0.0:${PORT}`);
+  logger.info(`[live-platform] ZLM: ${process.env.ZLM_HOST}:${process.env.ZLM_API_PORT}`);
+  logger.info(`[live-platform] 静态目录: ${CLIENT_DIST} (${fs.existsSync(CLIENT_DIST) ? '存在' : '不存在'})`);
+  logger.info(`[live-platform] CSRF: ${CSRF_ENABLED ? '已启用' : '未启用（依赖 SameSite=Lax）'}`);
+  logger.info(`[live-platform] CORS 策略: ${corsOptions.summary || 'UNKNOWN'}`);
+  logger.info(`[live-platform] 安全态势: ${getSecurityPosture()}`);
+  logger.info(`[live-platform] Body 上限: JSON=${bodyJsonLimit} urlencoded=${bodyUrlLimit} | Header=${MAX_HEADER_SIZE}B`);
   const cookieWarn = cookieSecureProdWarning();
-  if (cookieWarn) console.warn(cookieWarn);
+  if (cookieWarn) logger.warn(cookieWarn);
   scheduleBackups();
   restoreSwitchers();
   scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
