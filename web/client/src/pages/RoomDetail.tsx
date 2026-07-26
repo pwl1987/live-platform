@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps } from 'antd';
-import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, SearchOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined, ScanOutlined } from '@ant-design/icons';
+import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps, Progress } from 'antd';
+import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined, ScanOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
@@ -114,20 +114,49 @@ function OverviewTab({ room, onAct, onSave }: any) {
   const [schedOpen, setSchedOpen] = useState(false);
   useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
   const [schedForm] = Form.useForm();
-  // 信号质检（Story 5-1 / FR-F-11）
+  // 信号质检（Story 5-1 / FR-F-11）+ SSE 实时进度（Epic 5 深化）
   const [qOpen, setQOpen] = useState(false);
   const [qLoading, setQLoading] = useState(false);
   const [qReport, setQReport] = useState<any>(null);
   const [qError, setQError] = useState<string | null>(null);
-  const runQuality = async () => {
-    setQOpen(true); setQLoading(true); setQError(null);
-    try {
-      const r: any = await api.rooms.quality.run(room.id);
-      setQReport(r);
-    } catch (e: any) {
-      setQError(e.response?.data?.error || '质检失败');
-    } finally { setQLoading(false); }
+  const [qStage, setQStage] = useState('');
+  const [qPercent, setQPercent] = useState(0);
+  const [qHistory, setQHistory] = useState<any[]>([]);
+  const qEsRef = useRef<EventSource | null>(null);
+  const qDoneRef = useRef(false);
+  const closeQualityStream = () => { try { qEsRef.current?.close(); } catch { /* noop */ } qEsRef.current = null; };
+  const runQuality = () => {
+    closeQualityStream();
+    qDoneRef.current = false;
+    setQOpen(true); setQLoading(true); setQError(null); setQReport(null); setQStage(''); setQPercent(0); setQHistory([]);
+    const es = new EventSource(api.rooms.quality.streamUrl(room.id!));
+    qEsRef.current = es;
+    es.addEventListener('progress', (e: MessageEvent) => {
+      try { const d = JSON.parse(e.data); setQStage(d.message || d.stage || ''); setQPercent(Number(d.percent) || 0); } catch { /* noop */ }
+    });
+    es.addEventListener('done', (e: MessageEvent) => {
+      try {
+        const d = JSON.parse(e.data);
+        qDoneRef.current = true;
+        setQReport(d.report); setQHistory(d.history || []); setQLoading(false); closeQualityStream();
+      } catch { /* noop */ }
+    });
+    es.addEventListener('error', () => {
+      if (qDoneRef.current) return; // 正常结束后的连接关闭，忽略
+      setQError('质检连接中断或服务异常'); setQLoading(false); closeQualityStream();
+    });
   };
+  const closeQualityModal = () => { closeQualityStream(); qDoneRef.current = true; setQOpen(false); };
+  // ?quality=1 自动打开质检（批量「查看」跳转），且卸载时关闭 SSE
+  const [qualitySP] = useSearchParams();
+  const qualityAutoRef = useRef(false);
+  useEffect(() => () => { try { qEsRef.current?.close(); } catch { /* noop */ } }, []);
+  useEffect(() => {
+    if (qualitySP.get('quality') === '1' && !qualityAutoRef.current) {
+      qualityAutoRef.current = true;
+      runQuality();
+    }
+  }, []);
   const sm = STATUS_META[room.status] || STATUS_META.pending;
   const liveDuration = room.liveStartedAt ? Math.floor((Date.now() - new Date(room.liveStartedAt).getTime()) / 1000) : 0;
 
@@ -176,24 +205,29 @@ function OverviewTab({ room, onAct, onSave }: any) {
         <Button icon={<ScanOutlined />} onClick={runQuality} loading={qLoading}>信号质检</Button>
       </div>
 
-      {/* 一键信号质检报告（Story 5-1）*/}
+      {/* 一键信号质检报告（Story 5-1）+ SSE 进度（Epic 5 深化）*/}
       <Modal
         title={<Space size={6}><ScanOutlined />信号质检报告{room.status === 'live' ? <Tag color="red">LIVE</Tag> : null}</Space>}
         open={qOpen}
-        onCancel={() => setQOpen(false)}
+        onCancel={closeQualityModal}
         footer={[
           <Button key="rerun" type="primary" icon={<ScanOutlined />} loading={qLoading} onClick={runQuality}>重新检测</Button>,
-          <Button key="close" onClick={() => setQOpen(false)}>关闭</Button>,
+          <Button key="close" onClick={closeQualityModal}>关闭</Button>,
         ]}
         width={680}
       >
         {qLoading ? (
-          <div style={{ textAlign: 'center', padding: 40 }}><Spin tip="正在 ffmpeg 容器内运行 ffprobe…" /></div>
+          <div style={{ textAlign: 'center', padding: 36 }}>
+            <Progress percent={qPercent} status="active" strokeColor={{ from: 'var(--lp-primary)', to: '#36cfc9' }} />
+            <div style={{ marginTop: 10, color: 'var(--lp-text-secondary)', fontSize: 13 }}>{qStage || '正在执行…'}</div>
+          </div>
         ) : qError ? (
           <Alert type="error" showIcon message="质检失败" description={qError} />
         ) : qReport ? (
-          <QualityReportView report={qReport} />
-        ) : null}
+          <QualityReportView report={qReport} history={qHistory} />
+        ) : (
+          <div style={{ textAlign: 'center', padding: 40, color: 'var(--lp-text-dim)' }}>点击「重新检测」开始信号质检</div>
+        )}
       </Modal>
 
       {/* 房间状态步骤条：直观展示四态机 pending→ready→live→ended（UX-DR-06） */}
@@ -279,7 +313,34 @@ const Q_STATUS_META: any = {
   fail: { color: 'red', text: '不通过' },
   none: { color: 'default', text: '未检测' },
 };
-function QualityReportView({ report }: any) {
+// 健康分趋势 sparkline（纯 SVG，避免引入 echarts 重包）
+function ScoreTrend({ history }: any) {
+  if (!history || history.length < 2) return null;
+  const W = 260, H = 48, pad = 4;
+  const scores = history.map((h: any) => (typeof h.score === 'number' ? h.score : 0));
+  const min = 0, max = 100;
+  const stepX = (W - pad * 2) / Math.max(1, scores.length - 1);
+  const pts = scores.map((s: number, i: number) => {
+    const x = pad + i * stepX;
+    const y = pad + (1 - (s - min) / (max - min)) * (H - pad * 2);
+    return [x, y];
+  });
+  const line = pts.map((p: number[], i: number) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const last = pts[pts.length - 1];
+  const first = pts[0];
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ fontSize: 12, color: 'var(--lp-text-secondary)', marginBottom: 4 }}>
+        健康分趋势（近 {scores.length} 次，{first[1].toFixed(0)}→{last[1].toFixed(0)}）
+      </div>
+      <svg width={W} height={H} style={{ background: 'var(--lp-bg-soft)', borderRadius: 6 }}>
+        <path d={line} fill="none" stroke="var(--lp-primary)" strokeWidth={2} strokeLinejoin="round" />
+        <circle cx={last[0]} cy={last[1]} r={3} fill="var(--lp-primary)" />
+      </svg>
+    </div>
+  );
+}
+function QualityReportView({ report, history }: any) {
   const overall = report.overall || 'none';
   return (
     <div>
@@ -290,6 +351,7 @@ function QualityReportView({ report }: any) {
         </Space>
         {report.checkedAt && <span style={{ color: 'var(--lp-text-dim)', fontSize: 12 }}>检测时间 {new Date(report.checkedAt).toLocaleString()}</span>}
       </div>
+      <ScoreTrend history={history} />
       {report.url && <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--lp-text-dim)' }}>探测地址：<code>{report.url}</code></div>}
       <List
         dataSource={report.checks || []}
@@ -406,7 +468,6 @@ function FillerTab({ room, media, onSave }: any) {
   const [editing, setEditing] = useState(!room.filler);
   const [form] = Form.useForm();
   const fl = room.filler;
-  const allMedia = [...(media.videos || []), ...(media.images || [])];
   return (
     <Card title="垫片（预直播预告画面）" className="lp-content-card" extra={fl && <Tag color="blue">{fl.type}</Tag>}>
       {!editing && fl ? (

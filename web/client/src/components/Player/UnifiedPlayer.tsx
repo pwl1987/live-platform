@@ -49,7 +49,7 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
   const connectRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const [state, setState] = useState<PlayerState>('idle');
-  const [attempt, setAttempt] = useState(0);
+  const [, setAttempt] = useState(0);
 
   const target = url || (request ? buildUrl(request, base) : '');
 

@@ -9,7 +9,9 @@ COPY client/ ./
 RUN npm run build
 
 # ====== 阶段2: Node.js 运行时（后端 + serve 前端）======
-FROM node:24-alpine AS runtime
+# 用 node:24-slim（Debian/glibc）而非 alpine：better-sqlite3 官方预编译二进制面向 glibc，
+# alpine(musl) 上会从源码编译，需额外构建工具；slim 直接走预编译，构建更稳更快。
+FROM node:24-slim AS runtime
 WORKDIR /app
 
 # 安装后端依赖
@@ -26,8 +28,6 @@ COPY --from=client-builder /client/dist /app/client/dist
 
 ENV NODE_ENV=production
 ENV PORT=3000
-# Node 24 的 node:sqlite 仍标记 experimental，需要显式启用
-ENV NODE_OPTIONS=--experimental-sqlite
 EXPOSE 3000
 
 CMD ["node", "index.js"]

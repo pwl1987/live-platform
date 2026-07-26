@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Button, Table, Tag, Modal, Form, Input, Switch, Popconfirm, Space, Typography, Tooltip, Card, Skeleton,
+  App, Button, Table, Tag, Modal, Form, Input, Switch, Popconfirm, Space, Typography, Tooltip, Card, Skeleton, Drawer, Progress, Alert,
 } from 'antd';
 import {
-  PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, EyeOutlined, VideoCameraOutlined,
+  PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, EyeOutlined, ScanOutlined,
 } from '@ant-design/icons';
 import { ColumnsType } from 'antd/es/table';
 import api from '../api';
@@ -57,20 +57,40 @@ export default function Rooms() {
   const [editing, setEditing] = useState<Room | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
+  // 批量信号质检（Epic 5 深化）
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchResult, setBatchResult] = useState<any>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchDone, setBatchDone] = useState(0);
 
-  const load = async () => {
+  const { message } = App.useApp();
+
+  // 6-2：服务端分页状态（列表接口按页拉取，避免房间膨胀后一次返回全量）
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [liveCount, setLiveCount] = useState(0);
+
+  const load = async (p = 1, ps = 10) => {
     setLoading(true);
     try {
-      const data: any = await api.rooms.list();
-      setRooms(data);
+      const data: any = await api.rooms.list({ page: p, limit: ps });
+      const items: Room[] = data.items ?? data; // 兼容分页信封与全量数组两种返回
+      setRooms(items);
+      setPage(data.page ?? p);
+      setPageSize(data.limit ?? ps);
+      setTotal(data.total ?? items.length);
+      setLiveCount(data.live ?? items.filter((r: Room) => r.status === 'live').length);
+    } catch (e: any) {
+      message.error(`加载房间失败：${e?.message || '未知错误'}`);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (rooms.length === 0) void load();
-    else setLoading(false);
+    void load(1, 10);
   }, []);
 
   const openCreate = () => {
@@ -98,6 +118,19 @@ export default function Rooms() {
     setRooms(rooms.filter((r) => r.id !== id));
   };
 
+  // 批量信号质检：对全部 live 房间并发巡检（受后端并发上限约束）
+  const runBatch = async () => {
+    setBatchOpen(true); setBatchLoading(true); setBatchError(null); setBatchResult(null); setBatchDone(0);
+    try {
+      const r: any = await api.rooms.quality.batch();
+      setBatchResult(r);
+    } catch (e: any) {
+      setBatchError(e.response?.data?.error || '批量质检失败');
+    } finally {
+      setBatchLoading(false); setBatchDone(0);
+    }
+  };
+
   const onSave = async () => {
     const v = await form.validateFields();
     setSaving(true);
@@ -114,16 +147,17 @@ export default function Rooms() {
         const updated = await api.rooms.update(editing.id, payload);
         setRooms(rooms.map((r) => (r.id === editing.id ? updated : r)));
       } else {
-        const created = await api.rooms.add(payload);
-        setRooms([...rooms, created]);
+        await api.rooms.add(payload);
+        void load(1, pageSize); // 新建后回到第一页，确保新房间可见
       }
       setModalOpen(false);
+    } catch (e: any) {
+      message.error(`保存失败：${e?.response?.data?.error || e?.message || '未知错误'}`);
     } finally {
       setSaving(false);
     }
   };
 
-  const activeCount = rooms.filter((r) => r.status === 'live').length;
 
   const columns: ColumnsType<Room> = [
     {
@@ -206,10 +240,11 @@ export default function Rooms() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Title level={4} style={{ margin: 0 }}>直播间管理</Title>
-          <Text type="secondary">共 {rooms.length} 个房间 · {activeCount} 路直播中</Text>
+          <Text type="secondary">共 {total} 个房间 · {liveCount} 路直播中</Text>
         </div>
         <Space>
-          <Button icon={<ReloadOutlined />} onClick={load}>刷新</Button>
+          <Button icon={<ReloadOutlined />} onClick={() => load()}>刷新</Button>
+          <Button icon={<ScanOutlined />} onClick={runBatch}>批量信号质检</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建房间</Button>
         </Space>
       </div>
@@ -225,7 +260,15 @@ export default function Rooms() {
             columns={columns}
             dataSource={rooms}
             scroll={{ x: 760 }}
-            pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+            pagination={{
+              current: page,
+              pageSize,
+              total,
+              onChange: (p: number, ps: number) => load(p, ps),
+              showSizeChanger: true,
+              pageSizeOptions: [10, 20, 50, 100],
+              showTotal: (t: number) => `共 ${t} 条`,
+            }}
             size="middle"
           />
         )}
@@ -262,6 +305,57 @@ export default function Rooms() {
           </Form.Item>
         </Form>
       </Modal>
+
+      {/* 批量信号质检结果（Epic 5 深化）*/}
+      <Drawer
+        title={<Space size={6}><ScanOutlined />批量信号质检</Space>}
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        width={560}
+        extra={<Button onClick={runBatch} icon={<ScanOutlined />} loading={batchLoading}>重新巡检</Button>}
+      >
+        {batchLoading ? (
+          <div style={{ padding: 40, textAlign: 'center' }}>
+            <Progress percent={batchResult ? Math.round((batchDone / batchResult.total) * 100) : 0} status="active" />
+            <div style={{ marginTop: 10, color: 'var(--lp-text-secondary)' }}>正在巡检中…（{batchDone}/{batchResult?.total || '?'})</div>
+          </div>
+        ) : batchError ? (
+          <Alert type="error" showIcon message="批量质检失败" description={batchError} />
+        ) : batchResult ? (
+          <div>
+            <Space wrap style={{ marginBottom: 16 }}>
+              <Tag color="green">通过 {batchResult.summary.pass}</Tag>
+              <Tag color="orange">告警 {batchResult.summary.warn}</Tag>
+              <Tag color="red">不通过 {batchResult.summary.fail}</Tag>
+              <Tag color="default">错误 {batchResult.summary.error}</Tag>
+              <Text type="secondary">共 {batchResult.total} 路</Text>
+            </Space>
+            <Table
+              size="small"
+              pagination={false}
+              dataSource={batchResult.results}
+              rowKey="roomId"
+              columns={[
+                { title: '房间', dataIndex: 'roomName' },
+                {
+                  title: '综合',
+                  dataIndex: 'overall',
+                  render: (o: string) => <Tag color={{ pass: 'green', warn: 'orange', fail: 'red', error: 'default', none: 'default' }[o] || 'default'}>{o}</Tag>,
+                },
+                { title: '健康分', dataIndex: 'score', render: (s: number) => `${s}/100` },
+                {
+                  title: '时间', dataIndex: 'checkedAt', width: 150,
+                  render: (t: string) => <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>{t ? new Date(t).toLocaleString() : '-'}</span>,
+                },
+                {
+                  title: '操作', width: 72,
+                  render: (_: any, r: any) => <Button type="link" size="small" onClick={() => { setBatchOpen(false); navigate(`/rooms/${r.roomId}?quality=1`); }}>查看</Button>,
+                },
+              ]}
+            />
+          </div>
+        ) : null}
+      </Drawer>
     </div>
   );
 }

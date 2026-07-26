@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Card, Upload, Table, Button, App, Tabs, Tag, Typography, Empty } from 'antd';
-import { UploadOutlined, ReloadOutlined, VideoCameraOutlined, FileImageOutlined, InboxOutlined, LoadingOutlined, LinkOutlined } from '@ant-design/icons';
+import { Card, Upload, Table, Button, App, Tabs, Tag, Empty } from 'antd';
+import { ReloadOutlined, VideoCameraOutlined, FileImageOutlined, LoadingOutlined, LinkOutlined } from '@ant-design/icons';
 import api from '../api';
 
 function fmtSize(b: number) {
@@ -13,7 +13,7 @@ export default function Media() {
   const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState('videos');
   const [data, setData] = useState<any>({ videos: [], images: [], overlays: [] });
-  const [loading, setLoading] = useState(false);
+  const [, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   const load = async () => {

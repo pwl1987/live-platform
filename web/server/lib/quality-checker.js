@@ -4,9 +4,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runOnce } from './docker-orchestrator.js';
-import { HOST_CONFIG_PATH } from './host-paths.js';
+import { HOST_CONFIG_PATH, CONFIG_QUALITY_DIR } from './host-paths.js';
 
-const QUALITY_DIR = path.join(process.env.CONFIG_PATH || '/app/config', 'runtime', 'quality');
+// 容器内落盘目录统一由 host-paths.js 的 CONFIG_QUALITY_DIR 提供（AI-3 收敛，单一真相源）。
+const QUALITY_DIR = CONFIG_QUALITY_DIR;
 const QUALITY_HOST_DIR = path.join(HOST_CONFIG_PATH, 'runtime', 'quality');
 
 const HISTORY_CAP = 50; // 每个房间最多保留最近 50 次质检快照
@@ -188,7 +189,9 @@ export function buildReport(room, url, raw, execStatus) {
 }
 
 // onProgress({ stage, message, percent }) 用于 SSE 实时推送
-export async function runQualityCheck(room, onProgress) {
+// 第三参数 { runOnceImpl } 为可选依赖注入点（默认真实 runOnce，对接 docker-orchestrator）：
+// 仅测试用，用于在不依赖 docker 守护进程的情况下验证端到端流程（命令构造→输出回传解析→落盘→降级）。
+export async function runQualityCheck(room, onProgress, { runOnceImpl = runOnce } = {}) {
   const emit = (stage, message, percent) => {
     if (onProgress) onProgress({ stage, message, percent });
   };
@@ -202,7 +205,7 @@ export async function runQualityCheck(room, onProgress) {
   let report;
   try {
     emit('probing', '正在 ffmpeg 容器内执行 ffprobe 探测…', 40);
-    const { status } = await runOnce({ name, cmd, timeoutMs: 30000 });
+    const { status } = await runOnceImpl({ name, cmd, timeoutMs: 30000 });
     const execStatus = status === 'exited' ? 'ok' : status; // 'dead' | 'gone' | 'error'
     emit('parsing', '探测完成，正在解析五项指标…', 80);
     const hostFile = path.join(QUALITY_HOST_DIR, `${name}.json`);

@@ -7,17 +7,28 @@ import { startAudioNormalize, stopAudioNormalize, startAudioMonitor, stopAudioMo
 import { startSwitcher, stopSwitcher, switchTo, getSwitcherState } from '../lib/switcher-manager.js';
 import { epg } from '../lib/epg-manager.js';
 import { scheduleRoom, unscheduleAll } from '../lib/scheduler.js';
-import { runQualityCheck, getReport } from '../lib/quality-checker.js';
+import { runQualityCheck, getQualityBundle, runQualityBatch } from '../lib/quality-checker.js';
 import { auth } from './_shared.js';
 
 const router = Router();
 router.use(auth);
 
 // ===== 房间（四状态机）=====
-router.get('/rooms', (req, res) => res.json(rooms.list()));
+router.get('/rooms', (req, res) => {
+  const { page, limit } = req.query;
+  if (page != null || limit != null) return res.json(rooms.list({ page, limit }));
+  res.json(rooms.list());
+});
 router.post('/rooms', (req, res) => { try { res.json(rooms.add(req.body)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.get('/rooms/:id', (req, res) => { const r = rooms.get(req.params.id); if (!r) return res.status(404).json({ error: '房间不存在' }); res.json(r); });
-router.put('/rooms/:id', (req, res) => { const r = rooms.update(req.params.id, req.body); if (!r) return res.status(404).json({ error: '房间不存在' }); if (req.body.schedule) scheduleRoom(r); res.json(r); });
+router.put('/rooms/:id', (req, res) => {
+  try {
+    const r = rooms.update(req.params.id, req.body);
+    if (!r) return res.status(404).json({ error: '房间不存在' });
+    if (req.body.schedule) scheduleRoom(r);
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 router.delete('/rooms/:id', async (req, res) => { try { unscheduleAll(req.params.id); res.json({ ok: await rooms.remove(req.params.id) }); } catch (e) { res.status(400).json({ error: e.message }); } });
 
 // 状态转换（必须在 :feature 通配路由之前定义）
@@ -30,8 +41,60 @@ router.post('/rooms/:id/reset', async (req, res) => { try { res.json(await rooms
 router.get('/rooms/:id/quality', (req, res) => {
   const r = rooms.get(req.params.id);
   if (!r) return res.status(404).json({ error: '房间不存在' });
-  const report = getReport(req.params.id);
-  res.json(report || { roomId: req.params.id, overall: 'none' });
+  const bundle = getQualityBundle(req.params.id);
+  if (!bundle.report) return res.json({ roomId: req.params.id, overall: 'none', history: bundle.history });
+  res.json(bundle);
+});
+router.get('/rooms/:id/quality/history', (req, res) => {
+  const r = rooms.get(req.params.id);
+  if (!r) return res.status(404).json({ error: '房间不存在' });
+  res.json(getQualityBundle(req.params.id).history);
+});
+// SSE 实时进度：打开连接即触发质检，逐步推送 stage/done
+router.get('/rooms/:id/quality/stream', async (req, res) => {
+  const r = rooms.get(req.params.id);
+  if (!r) return res.status(404).json({ error: '房间不存在' });
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write(': connected\n\n');
+  const send = (event, data) => {
+    try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 连接已断 */ }
+  };
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  try {
+    const report = await runQualityCheck(r, (ev) => {
+      if (!closed) send('progress', ev);
+    });
+    if (!closed) send('done', { type: 'done', report, history: getQualityBundle(r.id).history });
+  } catch (e) {
+    if (!closed) send('error', { type: 'error', message: e.message });
+  } finally {
+    if (!closed) { try { res.end(); } catch { /* noop */ } }
+  }
+});
+// 批量巡检：body { ids?: string[] }；缺省对全部 live 房间巡检
+router.post('/rooms/quality/batch', async (req, res) => {
+  try {
+    const ids = req.body && Array.isArray(req.body.ids) ? req.body.ids : null;
+    let list;
+    if (ids) {
+      list = ids.map((id) => rooms.get(id)).filter(Boolean);
+      const missing = ids.filter((id) => !rooms.get(id));
+      if (missing.length) return res.status(404).json({ error: `房间不存在：${missing.join(', ')}` });
+    } else {
+      list = rooms.list().filter((r) => r.status === 'live');
+    }
+    if (!list.length) return res.status(400).json({ error: '没有可巡检的房间（需指定 ids 或存在 live 房间）' });
+    const result = await runQualityBatch(list, { concurrency: 4 });
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 router.post('/rooms/:id/quality/run', async (req, res) => {
   try {
@@ -53,7 +116,11 @@ router.post('/rooms/:id/:feature', (req, res) => {
 });
 
 // ===== 角标库 =====
-router.get('/overlays', (req, res) => res.json(overlays.list()));
+router.get('/overlays', (req, res) => {
+  const { page, limit } = req.query;
+  if (page != null || limit != null) return res.json(overlays.list({ page, limit }));
+  res.json(overlays.list());
+});
 router.post('/overlays', (req, res) => { try { res.json(overlays.add(req.body)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.put('/overlays/:id', (req, res) => { const r = overlays.update(req.params.id, req.body); if (!r) return res.status(404).json({ error: '角标不存在' }); res.json(r); });
 router.delete('/overlays/:id', (req, res) => res.json({ ok: overlays.remove(req.params.id) }));

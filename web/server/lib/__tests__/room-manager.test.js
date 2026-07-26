@@ -51,3 +51,42 @@ test('6-1: list 随新增递增', () => {
   addRoom();
   assert.equal(rooms.list().length, before + 1);
 });
+
+// ===== Story 6-3 cron 表达式校验（写入层拦截非法定时）=====
+test('6-3: 房间 add 含非法 schedule.startCron 抛错', () => {
+  assert.throws(
+    () => rooms.add({ name: 'X', stream: `ut_cron_${Date.now()}`, schedule: { startCron: '99 20 * * *' } }),
+    /cron 表达式无效/,
+  );
+});
+
+test('6-3: 房间 update 含非法 record.stopCron 抛错', () => {
+  const r = addRoom();
+  assert.throws(
+    () => rooms.update(r.id, { record: { mode: 'daily', stopCron: '* * * *' } }),
+    /cron 表达式无效/,
+  );
+});
+
+test('6-3: 合法 schedule/record cron 经 update 写入成功', () => {
+  const r = addRoom();
+  rooms.update(r.id, { schedule: { startCron: '0 20 * * *', stopCron: '0 22 * * *' } });
+  assert.equal(rooms.get(r.id).schedule.startCron, '0 20 * * *');
+  assert.equal(rooms.get(r.id).schedule.stopCron, '0 22 * * *');
+  const r2 = addRoom();
+  rooms.update(r2.id, { record: { mode: 'daily', startCron: '30 9 * * *' } });
+  assert.equal(rooms.get(r2.id).record.startCron, '30 9 * * *');
+});
+
+test('6-3: setFeature schedule 合法通过 / 非法抛错', () => {
+  const r = addRoom();
+  rooms.setFeature(r.id, 'schedule', { startCron: '0 8 * * 1' });
+  assert.equal(rooms.get(r.id).schedule.startCron, '0 8 * * 1');
+  assert.throws(() => rooms.setFeature(r.id, 'schedule', { startCron: 'abc' }), /cron 表达式无效/);
+});
+
+test('6-3: 空 / 缺失 cron 视为未设置，不拦截', () => {
+  const r = addRoom();
+  assert.doesNotThrow(() => rooms.update(r.id, { schedule: { startCron: '', stopCron: null } }));
+});
+

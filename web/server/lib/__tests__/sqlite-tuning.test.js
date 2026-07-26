@@ -20,7 +20,7 @@ async function loadSqlite(mod, opts) {
 
 test('WAL=true + FULL + busy_timeout=3000', async () => {
   const p = await loadSqlite('a', { path: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lp-sql-a-')), 'store.db'), wal: true, sync: 'FULL', busy: 3000 });
-  if (!p) return; // 当前环境无 node:sqlite，跳过
+  if (!p) return; // 当前环境无 better-sqlite3（或 STORE_DRIVER 非 sqlite），跳过
   assert.equal(p.journal_mode, 'wal');
   assert.equal(p.synchronous, 2); // FULL=2
   assert.equal(p.busy_timeout, 3000);

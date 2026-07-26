@@ -107,8 +107,8 @@ services:
       - BACKUP_ALLOW_UNSIGNED_IMPORT=false
       # 未配置公钥且非 dev 时 /api/backup/import 拒绝所有导入；现已挂载公钥，强制校验生效。
       - CSRF_ENABLED=true
-      # 存储后端：json（默认） | sqlite（Node 24 原生 node:sqlite）
-      - STORE_DRIVER=${STORE_DRIVER:-json}
+      # 存储后端：sqlite（默认，better-sqlite3 高性能同步绑定）| json（未显式设 env 且 sqlite 不可用时自动回退）
+      - STORE_DRIVER=${STORE_DRIVER:-sqlite}
       - SQLITE_PATH=${SQLITE_PATH:-/app/data/store.db}
       # 宿主机路径（供 docker-orchestrator 创建 ffmpeg 容器时挂载用）
       - HOST_MEDIA_PATH=${HOST_MEDIA_PATH:-/home/ubuntu/live-platform/media}

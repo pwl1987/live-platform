@@ -2,7 +2,7 @@ import { useEffect, useState, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Layout, Menu, theme, Button, Avatar, Dropdown, Spin, Form, Input, Card, Alert, App as AntdApp, ConfigProvider, Space } from 'antd';
 import {
-  DashboardOutlined, HomeOutlined, FolderOpenOutlined, SettingOutlined,
+  DashboardOutlined, SettingOutlined,
   LogoutOutlined, ThunderboltOutlined, SafetyOutlined, PlayCircleOutlined,
   LinkOutlined, AuditOutlined, SunOutlined, MoonOutlined,
   AppstoreOutlined, VideoCameraOutlined, FileImageOutlined,

@@ -57,8 +57,8 @@ curl -b cj localhost:3000/api/rooms
 ### 后端入口与路由
 `web/server/index.js` 是唯一起点：装载安全响应头、CORS、JSON body、session、审计日志中间件，挂载 `/api` 与 `/api/v1`（等价）。所有业务路由集中在 `web/server/routes/index.js`（单文件、无子路由拆分）。路由内联调用各 `lib/*` 模块，鉴权用 `auth` 中间件（`req.session.user`），但 `/hook/*` 除外（ZLM 回调免登录）。
 
-### 存储抽象（lib/store-factory.js + lib/store.js + lib/sqlite-store.js）
-业务代码统一从 `store-factory.js` 导入 `createCrudStore/readJSON/writeJSON/ensureStore`。`STORE_DRIVER` 环境变量切换 `json`（默认，写 `config/*.json`，原子写 + `.bak` 损坏回退）与 `sqlite`（Node 24 原生 `node:sqlite`，WAL）。切换对业务透明，无需改调用点。配置文件（rooms/overlays/epg/forwards/transcodes/sources 等）都落在 `config/`，运行时状态在 `config/runtime/`。**修改存储逻辑时两套实现都要保持同步。**
+### 存储抽象（lib/store.js 门面 + lib/drivers/{json,sqlite}-driver.js + lib/sqlite-connection.js + lib/cache.js）
+业务代码统一从 `store.js` 导入 `createCrudStore/readJSON/writeJSON/ensureStore/readRuntimeJSON/writeRuntimeJSON/deleteRuntimeJSON` 等（S0 Epic 1 统一门面，原 `store-factory.js`/`sqlite-store.js` 已删除）。`STORE_DRIVER` 环境变量切换 `json`（默认，写 `config/*.json` + `config/runtime/*.json`，原子写 + `.bak` 损坏回退）与 `sqlite`（`better-sqlite3`，按路径连接单例 + WAL，生产推荐启用）；切换对业务透明，无需改调用点。底层实现下沉 `lib/drivers/{json,sqlite}-driver.js`，连接单例在 `lib/sqlite-connection.js`，可插拔缓存后端在 `lib/cache.js`（`MemoryCacheBackend` 默认 / `RedisCacheBackend` 预留）。配置文件落在 `config/`，运行时状态在 `config/runtime/`。**修改存储逻辑时 json/sqlite 两套驱动实现都要保持同步（同一 `StoreDriver` 接口契约，详见 Epic 1 Story 1.4）。**
 
 ### 核心业务引擎
 - `lib/room-manager.js`：**四状态机播出引擎** `pending → ready → live → ended`。`rooms` 对象封装状态转换（`ready` 推垫片、`start` 停垫片并启各功能、`stop` 清理、`reset` 重准备）。每个房间持有 `source/filler/forwards/transcode/record/insert/overlays/epg/schedule` 等子配置，状态变更会触发对应的 ZLM 调用与容器编排。含源断开监控（`getMediaInfo` 探测，无流 60s 自动 `ended`）。
@@ -81,5 +81,7 @@ React 18 + Vite + TypeScript + Ant Design 5；状态用 `zustand`（`stores/`）
 ### 关键约定与坑
 - ZLM `secret` 动态：改 conf 后 web 容器需能读到挂载的 `zlm-config.ini`，否则 API 调用失败。
 - 容器编排必须用宿主机路径挂载（`HOST_*` 环境变量），不能用容器内路径。
-- 服务端无自动化测试/lint，改动需手动 curl 回归。
+- 后端已有 `node --test` 单测（253+）与 CI `backend`/`frontend`/`gate` 门禁，改动务必跑 `npm test`；前端已加 `eslint`（flat config）+ CI `frontend` 门禁（Epic 6 复盘 AI-1）。服务端改动不应再以"手动 curl 回归"替代单测。
 - `docs/建议.md` 是一份安全评审（指出弱口令、缺 CSRF/限流/审计等），其中的接口路径与当前代码有出入，以 `routes/index.js` 为准。
+- **测试隔离约定（Epic 6 AI-5）**：新增「导入即写 / 写 `config`」的模块，其测试**必须**采用 6-1 模式——`before` 钩子设隔离 `CONFIG_PATH` + `HOST_CONFIG_PATH` 临时目录、`process.env` 注入后**动态 import**，确保零真实 `config/` 写入、无跨测试污染。禁止在单测中直接读写仓库内 `config/`。
+- **编辑后核对纪律（Epic 6 AI-6）**：本仓库曾出现 `replace_in_file` 报告成功但实际未落盘（并行编辑错位假性成功）。**任何文件编辑后必须 grep/读取核对落盘**，尤其是单文件内多次编辑或并行编辑时；追踪产物（`_bmad-output/`，已被 gitignore）的状态变更不随 commit 入库，评审时勿以 git 推断正确性，需直接核对文件。

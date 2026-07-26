@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Form, Select, Button, Tag, Space, App, Divider, Switch, Input, Alert, Empty } from 'antd';
+import { Card, Form, Select, Button, Tag, Space, App, Divider, Input, Alert } from 'antd';
 import { SaveOutlined, ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import api from '../api';
 
@@ -8,13 +8,13 @@ export default function Auth() {
   const [cfg, setCfg] = useState<any>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = async () => { try { setCfg(await api.auth.get()); } catch {} };
+  const load = async () => { try { setCfg(await api.auth.get()); } catch { /* 忽略加载失败 */ } };
   useEffect(() => { load(); }, []);
 
   const save = async () => {
     setSaving(true);
     try { await api.auth.update(cfg); message.success('鉴权配置已保存，立即生效'); load(); }
-    catch (e: any) { message.error('保存失败'); }
+    catch { message.error('保存失败'); }
     finally { setSaving(false); }
   };
   if (!cfg) return null;

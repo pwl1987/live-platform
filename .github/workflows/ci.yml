@@ -61,6 +61,9 @@ jobs:
           cache-dependency-path: web/client/package-lock.json
       - name: Install dependencies (reproducible)
         run: npm ci
+      # 6-1 AI-1：前端 eslint 门禁（error 阻断；any 暂降级 warn，见 eslint.config.js）
+      - name: Lint (eslint gate)
+        run: npm run lint
       # 类型检查 + 构建门禁：tsc -b && vite build
       - name: Build (tsc -b && vite build)
         run: npm run build

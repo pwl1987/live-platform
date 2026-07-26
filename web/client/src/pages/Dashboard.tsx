@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { Row, Col, Card, Statistic, Table, Tag, Progress, Alert, Spin, Skeleton } from 'antd';
+import { Row, Col, Card, Table, Tag, Alert, Skeleton } from 'antd';
 // 按需引入 echarts，仅注册仪表盘用到的图表与组件，减小包体（UX-DR-03）
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -31,7 +31,7 @@ export default function Dashboard() {
       setData(d);
       setCpuHist((h) => [...h.slice(1), d.host.cpu.usage]);
       setMemHist((h) => [...h.slice(1), d.host.memory.usage]);
-    } catch {}
+    } catch { /* 忽略刷新失败 */ }
   };
   useEffect(() => { load(); timer.current = setInterval(load, 2000); return () => clearInterval(timer.current); }, []);
 

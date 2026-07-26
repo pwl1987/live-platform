@@ -52,7 +52,7 @@ export const api = {
   },
   // 房间
   rooms: {
-    list: () => http.get('/rooms'), get: (id: string) => http.get(`/rooms/${id}`),
+    list: (params?: { page?: number; limit?: number }) => http.get('/rooms', { params }), get: (id: string) => http.get(`/rooms/${id}`),
     add: (d: any) => http.post('/rooms', d), update: (id: string, d: any) => http.put(`/rooms/${id}`, d), remove: (id: string) => http.delete(`/rooms/${id}`),
     setFeature: (id: string, f: string, c: any) => http.post(`/rooms/${id}/${f}`, c),
     ready: (id: string) => http.post(`/rooms/${id}/ready`),
@@ -63,6 +63,10 @@ export const api = {
     quality: {
       get: (id: string) => http.get(`/rooms/${id}/quality`),
       run: (id: string) => http.post(`/rooms/${id}/quality/run`),
+      history: (id: string) => http.get(`/rooms/${id}/quality/history`),
+      batch: (ids?: string[]) => http.post(`/rooms/quality/batch`, ids ? { ids } : {}),
+      // SSE 进度流地址（供 EventSource 直接消费）
+      streamUrl: (id: string) => `/api/rooms/${id}/quality/stream`,
     },
   },
   // 角标库

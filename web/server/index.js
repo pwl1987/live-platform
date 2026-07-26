@@ -58,6 +58,17 @@ try {
   logger.error({ err: e.message }, '[SEC-TOKEN][WARN] 弱 token 自检跳过');
 }
 
+// 存储层启动自检（Story 1.3）：SQLite 完整性校验 + .bak 回退 + 旧版 JSON 自动迁移。
+// json 后端为无操作；sqlite 不可恢复损坏时抛错，这里 fail-fast 退出，避免带病运行。
+try {
+  const { initStore, storeDriver } = await import('./lib/store.js');
+  const r = initStore();
+  logger.info(`[store] 启动自检完成: driver=${storeDriver} migrated=${r && r.migrated != null ? r.migrated : 0}`);
+} catch (e) {
+  logger.error({ err: e.message }, '[store][FATAL] 存储层启动自检失败');
+  process.exit(1);
+}
+
 // 信任代理（Docker 内 nginx/反代必须开；Cookie secure='auto' 依赖 req.secure）
 app.set('trust proxy', 1);
 

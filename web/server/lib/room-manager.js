@@ -8,6 +8,7 @@ import { getTuning } from './tuning.js';
 import { stopDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
 import { stopSwitcher } from './switcher-manager.js';
+import { assertCronSource, assertCronConfig } from './cron-utils.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -148,17 +149,27 @@ async function startTranscode(room) {
 }
 
 // ============ 状态转换 ============
+// 6-3 cron 表达式校验：房间 schedule / record 含 startCron/stopCron，
+// 在写入层统一校验（之前仅 record-scheduler 校验，房间侧缺失，无效 cron 被静默忽略）。
+function validateCron(data) {
+  if (!data || typeof data !== 'object') return;
+  assertCronSource(data.schedule, '定时(schedule)');
+  if (data.record && typeof data.record === 'object') assertCronConfig(data.record, '录制(record)');
+}
+
 export const rooms = {
   list: () => store.list(),
   get: (id) => store.get(id),
-  add: (data) => store.add(defaultRoom(data)),
-  update: (id, patch) => store.update(id, patch),
+  add: (data) => { validateCron(data); return store.add(defaultRoom(data)); },
+  update: (id, patch) => { validateCron(patch); return store.update(id, patch); },
   remove: async (id) => { const r = store.get(id); if (r) await stopAll(r); return store.remove(id); },
 
   // 设置功能配置
   setFeature: (id, feature, config) => {
     const room = store.get(id);
     if (!room) throw new Error('房间不存在');
+    if (feature === 'schedule') assertCronSource(config, '定时(schedule)');
+    if (feature === 'record') assertCronConfig(config, '录制(record)');
     return store.update(id, { [feature]: config });
   },
 

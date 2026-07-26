@@ -4,6 +4,7 @@
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
 import cron from 'node-cron';
+import { assertCron } from './cron-utils.js';
 
 const store = createCrudStore('record-schedules.json', []);
 const activeJobs = new Map(); // id -> {record: cronjob, stop: cronjob}
@@ -32,14 +33,15 @@ export const records = {
   // stopCron: cron 表达式（停止录制时间，如 "0 10 * * *" 每天10点）
   add: ({ name, app = 'live', stream, startCron, stopCron, remark = '' } = {}) => {
     if (!stream) throw new Error('必须指定流名');
-    // 校验 cron 表达式
-    if (startCron && !cron.validate(startCron)) throw new Error('开始时间 cron 表达式无效');
-    if (stopCron && !cron.validate(stopCron)) throw new Error('停止时间 cron 表达式无效');
+    // 6-3：cron 表达式校验（统一到 cron-utils，错误消息更清晰）
+    if (startCron) assertCron(startCron, '开始时间(startCron)');
+    if (stopCron) assertCron(stopCron, '停止时间(stopCron)');
     return store.add({ name: name || stream, app, stream, startCron, stopCron, remark, active: false });
   },
   update: (id, patch) => {
-    if (patch.startCron && !cron.validate(patch.startCron)) throw new Error('开始时间 cron 表达式无效');
-    if (patch.stopCron && !cron.validate(patch.stopCron)) throw new Error('停止时间 cron 表达式无效');
+    // 6-3：cron 表达式校验（统一到 cron-utils）
+    if (patch.startCron) assertCron(patch.startCron, '开始时间(startCron)');
+    if (patch.stopCron) assertCron(patch.stopCron, '停止时间(stopCron)');
     return store.update(id, patch);
   },
   remove: (id) => {
