@@ -1,0 +1,104 @@
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+
+    pidfile /run/haproxy.pid
+    maxconn 4000
+
+    server-state-file /var/lib/haproxy/server-state
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option http-server-close
+    option redispatch
+    retries 3
+    timeout http-request 10s
+    timeout queue 1m
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    timeout http-keep-alive 10s
+    timeout check 10s
+    maxconn 3000
+
+    load-server-state-from-file global
+
+backend dockerbackend
+    server dockersocket ${SOCKET_PATH}
+
+backend docker-events
+    server dockersocket ${SOCKET_PATH}
+    timeout client 10m
+    timeout connect 10s
+    timeout server 0
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+
+    # ---- HTTP method matches ----
+    acl is_get   method -m str GET
+    acl is_post  method -m str POST
+    acl is_del   method -m str DELETE
+
+    # ---- Global method toggles (GET/POST/DELETE) ----
+    acl ok_get   env(GET)    -m bool
+    acl ok_post  env(POST)   -m bool
+    acl ok_del   env(DELETE) -m bool
+
+    # ---- CONTAINERS section ----
+    acl cont_master      env(CONTAINERS) -m bool
+    acl cont_list_ok     env(CONTAINERS_LIST)    -m bool
+    acl cont_create_ok   env(CONTAINERS_CREATE)  -m bool
+    acl cont_start_ok    env(CONTAINERS_START)   -m bool
+    acl cont_stop_ok     env(CONTAINERS_STOP)    -m bool
+    acl cont_del_ok      env(CONTAINERS_DELETE)  -m bool
+    acl cont_stats_ok    env(CONTAINERS_STATS)   -m bool
+    acl cont_inspect_ok  env(CONTAINERS_INSPECT) -m bool
+
+    acl cont_list     path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers$
+    acl cont_create   path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/create$
+    acl cont_start    path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/[^/]+/start$
+    acl cont_stop     path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/[^/]+/stop$
+    acl cont_del      path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/[^/]+$
+    acl cont_stats    path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/[^/]+/stats$
+    acl cont_inspect  path,url_dec -m reg -i ^(/v[0-9\.]+)?/containers/[^/]+$
+
+    http-request allow if cont_master cont_list_ok   cont_list    ok_get  is_get
+    http-request allow if cont_master cont_create_ok cont_create  ok_post is_post
+    http-request allow if cont_master cont_start_ok  cont_start   ok_post is_post
+    http-request allow if cont_master cont_stop_ok   cont_stop    ok_post is_post
+    http-request allow if cont_master cont_del_ok    cont_del     ok_del  is_del
+    http-request allow if cont_master cont_stats_ok  cont_stats   ok_get  is_get
+    http-request allow if cont_master cont_inspect_ok cont_inspect ok_get  is_get
+
+    # ---- IMAGES section ----
+    acl img_master   env(IMAGES) -m bool
+    acl img_list_ok  env(IMAGES_LIST) -m bool
+    acl img_list     path,url_dec -m reg -i ^(/v[0-9\.]+)?/images$
+    acl img_inspect  path,url_dec -m reg -i ^(/v[0-9\.]+)?/images/
+
+    http-request allow if img_master img_list_ok img_list    ok_get is_get
+    http-request allow if img_master img_list_ok img_inspect ok_get is_get
+
+    # ---- Read-only meta (default-on) ----
+    acl ok_version env(VERSION) -m bool
+    acl ok_ping    env(PING)    -m bool
+    acl ok_info    env(INFO)    -m bool
+    acl ok_events  env(EVENTS)  -m bool
+
+    acl meta_version path,url_dec -m reg -i ^(/v[0-9\.]+)?/version
+    acl meta_ping    path,url_dec -m reg -i ^(/v[0-9\.]+)?/_ping
+    acl meta_info    path,url_dec -m reg -i ^(/v[0-9\.]+)?/info
+    acl ev_events    path,url_dec -m reg -i ^(/v[0-9\.]+)?/events
+
+    http-request allow if ok_version ok_get is_get meta_version
+    http-request allow if ok_ping    ok_get is_get meta_ping
+    http-request allow if ok_info    ok_get is_get meta_info
+    http-request allow if ok_events                 ev_events
+
+    http-request deny
+    default_backend dockerbackend
+
+    use_backend docker-events if ev_events

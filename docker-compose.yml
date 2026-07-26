@@ -37,7 +37,8 @@ services:
 
   # ========== Docker Socket 只读代理（E-01 收敛：禁止 web 直连 raw docker.sock）==========
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.1.8   # 建议 Epic 6 阶段 pin 到 digest
+    build: ./docker/docker-socket-proxy
+    image: live-platform-docker-socket-proxy:latest   # 本地构建（原 tecnativa/docker-socket-proxy:0.1.8 镜像源不可达，改为本地构建，见 ./docker/docker-socket-proxy）
     container_name: docker-socket-proxy
     restart: always
     environment:

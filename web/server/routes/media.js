@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
-import { processMediaUpload } from './media-upload.js';
+import { processMediaUpload } from '../lib/media-upload.js';
 import { diskUsageRatio } from '../lib/upload-hygiene.js';
 import { errorEnvelope } from '../lib/error-envelope.js';
 import { scanMediaThreats } from '../lib/media-scan.js';
