@@ -1,0 +1,65 @@
+{
+  "project_name": "live-platform",
+  "display_name": "直播中台 (Live Platform)",
+  "description": "基于 ZLMediaKit 的直播运营中台，Web 控制台编排 ffmpeg 实现假直播/插播/转码/角标/延时/切播。",
+  "type": "multi-part-web-project",
+  "generated_at": "2026-07-26",
+  "scan_level": "exhaustive",
+  "parts": [
+    {
+      "name": "client",
+      "path": "web/client",
+      "package_name": "live-platform-client",
+      "tech_stack": ["React 18", "Vite", "TypeScript", "Ant Design 5", "zustand", "echarts", "flv.js", "hls.js"],
+      "build_output": "web/client/dist",
+      "scripts": { "dev": "vite", "build": "tsc -b && vite build", "preview": "vite preview" },
+      "role": "前端 SPA，由 web 服务静态托管"
+    },
+    {
+      "name": "server",
+      "path": "web/server",
+      "package_name": "live-platform-server",
+      "tech_stack": ["Node >=24", "Express 4", "ESM", "pino", "node-cron", "multer", "helmet", "node:sqlite"],
+      "build_output": null,
+      "scripts": {
+        "start": "node index.js",
+        "dev": "node --watch index.js",
+        "test": "node --test",
+        "lint": "eslint . --max-warnings 0",
+        "ci": "npm run lint && npm test"
+      },
+      "role": "后端 REST API + 前端托管 + 经 docker.sock 编排 ffmpeg"
+    },
+    {
+      "name": "ffmpeg",
+      "path": "ffmpeg",
+      "package_name": null,
+      "tech_stack": ["Ubuntu 24.04", "ffmpeg"],
+      "build_output": "live-platform-ffmpeg:latest",
+      "scripts": {},
+      "role": "build-only 基础镜像，被 docker-orchestrator 引用创建 lp-* 容器"
+    },
+    {
+      "name": "infra",
+      "path": ".",
+      "package_name": null,
+      "tech_stack": ["docker-compose", "ZLMediaKit", "docker-socket-proxy"],
+      "build_output": null,
+      "scripts": {},
+      "role": "zlm 内核 + compose 编排 + 备份/迁移脚本"
+    }
+  ],
+  "documentation": [
+    "project-overview.md",
+    "architecture-server.md",
+    "architecture-client.md",
+    "api-contracts.md",
+    "data-models.md",
+    "source-tree-analysis.md",
+    "component-inventory.md",
+    "development-guide.md",
+    "deployment-guide.md",
+    "integration-architecture.md",
+    "index.md"
+  ]
+}
