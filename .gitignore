@@ -15,6 +15,9 @@ web/server/tsconfig*.tsbuildinfo
 .env.*
 !.env.example
 
+# Local GitHub auth token file (contains PAT - MUST NOT be committed)
+github
+
 # Sensitive runtime config (contains passwords / generated ZLM secret)
 config/password.json
 config/session-secret.json
