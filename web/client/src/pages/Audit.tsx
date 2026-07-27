@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Table, Button, Popconfirm, Tag, Space, App, Typography } from 'antd';
-import { ReloadOutlined, DeleteOutlined } from '@ant-design/icons';
+import { Table, Button, Popconfirm, Tag, Space, App, Typography, Input, DatePicker, Alert, Form } from 'antd';
+import { ReloadOutlined, DeleteOutlined, SearchOutlined, ClearOutlined } from '@ant-design/icons';
 import api from '../api';
 
-// 审计日志页（F-08）：查看操作审计、清空日志
+const { RangePicker } = DatePicker;
+
+// 审计日志页（F-08）：查看操作审计、筛选、清空日志
 export default function Audit() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<any[]>([]);
@@ -11,20 +13,45 @@ export default function Audit() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
+  const [available, setAvailable] = useState(true);
+
+  const [user, setUser] = useState('');
+  const [ip, setIp] = useState('');
+  const [range, setRange] = useState<any>(null);
+  const [applied, setApplied] = useState<{ user?: string; ip?: string; from?: number; to?: number }>({});
 
   const load = async () => {
     setLoading(true);
     try {
-      const r: any = await api.audit.list({ limit: pageSize, offset: (page - 1) * pageSize });
+      const params: any = { limit: pageSize, offset: (page - 1) * pageSize };
+      if (applied.user) params.user = applied.user;
+      if (applied.ip) params.ip = applied.ip;
+      if (applied.from) params.from = applied.from;
+      if (applied.to) params.to = applied.to;
+      const r: any = await api.audit.list(params);
       setRows(r.rows || []);
       setTotal(r.total || 0);
+      setAvailable(r.available !== false);
     } catch (e: any) {
       message.error(e.response?.data?.error || '加载失败');
     } finally {
       setLoading(false);
     }
   };
-  useEffect(() => { load(); }, [page, pageSize]);
+  useEffect(() => { load(); }, [page, pageSize, applied]);
+
+  const onSearch = () => {
+    const next: any = {};
+    if (user.trim()) next.user = user.trim();
+    if (ip.trim()) next.ip = ip.trim();
+    if (range && range[0] && range[1]) {
+      next.from = range[0].startOf('day').valueOf();
+      next.to = range[1].endOf('day').valueOf();
+    }
+    setApplied(next);
+    setPage(1);
+  };
+  const onReset = () => { setUser(''); setIp(''); setRange(null); setApplied({}); setPage(1); };
 
   const onClear = async () => {
     try {
@@ -40,7 +67,7 @@ export default function Audit() {
   const statusColor = (s: number) => (s >= 500 ? 'red' : s >= 400 ? 'orange' : s >= 200 && s < 300 ? 'green' : 'default');
 
   const columns = [
-    { title: '时间', dataIndex: 'ts', width: 170, render: (ts: number) => new Date(ts).toLocaleString('zh-CN') },
+    { title: '时间', dataIndex: 'ts', width: 170, render: (ts: number) => (ts ? new Date(ts).toLocaleString('zh-CN') : '-') },
     { title: '用户', dataIndex: 'user', width: 100, render: (u: string, r: any) => u || r.role || '-' },
     { title: '方法', dataIndex: 'method', width: 70, render: (m: string) => <Tag>{m}</Tag> },
     { title: '路径', dataIndex: 'path', ellipsis: true },
@@ -65,6 +92,29 @@ export default function Audit() {
           </Popconfirm>
         </Space>
       </div>
+
+      {!available && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="当前存储后端未启用审计日志"
+          description="当前 store driver（JSON）不持久化审计记录。请在环境变量设置 STORE_DRIVER=sqlite 并重启 web 服务以启用操作审计。"
+        />
+      )}
+
+      <Form layout="inline" style={{ marginBottom: 12, rowGap: 8 }}>
+        <Form.Item label="用户"><Input allowClear placeholder="按用户筛选" value={user} onChange={(e) => setUser(e.target.value)} onPressEnter={onSearch} /></Form.Item>
+        <Form.Item label="IP"><Input allowClear placeholder="按 IP 筛选" value={ip} onChange={(e) => setIp(e.target.value)} onPressEnter={onSearch} /></Form.Item>
+        <Form.Item label="时间"><RangePicker value={range} onChange={(v) => setRange(v)} /></Form.Item>
+        <Form.Item>
+          <Space>
+            <Button type="primary" icon={<SearchOutlined />} onClick={onSearch}>查询</Button>
+            <Button icon={<ClearOutlined />} onClick={onReset}>重置</Button>
+          </Space>
+        </Form.Item>
+      </Form>
+
       <Table
         rowKey="id"
         size="small"

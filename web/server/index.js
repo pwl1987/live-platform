@@ -197,7 +197,11 @@ const CLIENT_DIST = fs.existsSync('/app/client/dist')
 if (fs.existsSync(CLIENT_DIST)) {
   app.use(express.static(CLIENT_DIST));
   // SPA fallback: 非 /api 且非 /media 路由都返回 index.html（/media 已由上方静态路由处理）
+  // 加固（建议.md P0-9）：含 . 的路径（如 /.git/HEAD、/.env、config.ini）本应由静态资源命中；
+  // 若 fallthrough 到此说明资源不存在，禁止作为 SPA 路由返回 index.html(200)，避免敏感文件探测被掩盖。
+  // 业务路由走 HashRouter，路径恒为 /（路由在 hash 片段），不会落入此分支。
   app.get(/^\/(?!api\/|media\/).*/, (req, res) => {
+    if (req.path.includes('.') && req.path !== '/index.html') return res.status(404).end();
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
   });
 } else {
