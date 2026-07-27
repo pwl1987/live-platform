@@ -49,14 +49,12 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: web/ffmpeg/service
+        working-directory: ffmpeg/service
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: web/ffmpeg/service/package.json
       - run: npm install --no-package-lock
       - run: npm test
 
@@ -69,13 +67,13 @@ jobs:
         include:
           - name: server
             path: web/server
-            lock: web/server/package-lock.json
+            install: npm ci
           - name: client
             path: web/client
-            lock: web/client/package-lock.json
+            install: npm ci
           - name: ffmpeg
-            path: web/ffmpeg/service
-            lock: web/ffmpeg/service/package.json
+            path: ffmpeg/service
+            install: npm install --no-package-lock
     defaults:
       run:
         working-directory: ${{ matrix.path }}
@@ -84,12 +82,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: ${{ matrix.lock }}
-      - run: npm ci
       - name: 依赖审计（高危及以上，当前为信息性不阻断）
         continue-on-error: true
-        run: npm audit --audit-level=high || true
+        run: ${{ matrix.install }} && npm audit --audit-level=high || true
 
   shellcheck:
     runs-on: ubuntu-latest
