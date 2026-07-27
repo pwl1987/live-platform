@@ -32,7 +32,7 @@ function injectFakes() {
     startRecord: async () => { zlmCalls.push('startRecord'); return {}; },
     stopRecord: async () => { zlmCalls.push('stopRecord'); return {}; },
   };
-  __setDeps({ zlm: fakeZlm, dispatchJob: fakeDispatch, cancelJobDispatch: fakeCancel, createAndStart: fakeCreate, removeContainer: fakeRemove, probeStream: async () => { } });
+  __setDeps({ zlm: fakeZlm, dispatchJob: fakeDispatch, cancelJobDispatch: fakeCancel, createAndStart: fakeCreate, removeContainer: fakeRemove, probeStream: async () => { }, detectContent: async () => ({ reasons: [] }) });
 }
 
 function makeRoom(opts = {}) {
@@ -229,5 +229,104 @@ describe('Story 3.2 切播内建状态机（FR-10 / AD-13）', () => {
     assert.equal(st.current, 1, '主路探测失败应自动切到备路（有 backupUrl 则 target=1）');
     if (prev === undefined) delete process.env.SWITCH_FAILOVER_INTERVAL_MS; else process.env.SWITCH_FAILOVER_INTERVAL_MS = prev;
     await rooms.stopSwitcher(room.id);
+  });
+});
+
+describe('Story 3.3 内容级探针与去抖（FR-11 / AD-14）', () => {
+  afterEach(() => {
+    delete process.env.FILLER_MONITOR_INTERVAL_MS;
+    delete process.env.CONTENT_PROBE_DEBOUNCE_MS;
+    delete process.env.CONTENT_PROBE_DURATION_MS;
+  });
+
+  async function waitFor(predicate, timeout = 1500) {
+    const start = Date.now();
+    for (;;) {
+      if (predicate()) return true;
+      if (Date.now() - start > timeout) return false;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  test('内容黑场持续异常 → 去抖达阈值切垫片并记录原因（FR-11.2/11.3/11.4）', async () => {
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.CONTENT_PROBE_DEBOUNCE_MS = '30';
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    __setDeps({ detectContent: async () => ({ blackout: true, silence: false, freeze: false, reasons: ['blackout(2.0s)'], durations: { black: 2.0, silence: 0, freeze: 0 } }) });
+    const ok = await waitFor(() => rooms.get(room.id).fillerActive === true);
+    assert.ok(ok, '内容持续黑场应触发兜底');
+    const r = rooms.get(room.id);
+    assert.ok(r.lastContentProbe, '应记录内容异常原因');
+    assert.ok(r.lastContentProbe.causes.some((c) => c.startsWith('blackout')), '原因应含 blackout');
+    assert.ok(dispatchCalls.some((c) => c.type === 'filler'), '应派发垫片 job');
+  });
+
+  test('短抖动（单次异常后恢复）不误切（FR-11.3 去抖）', async () => {
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.CONTENT_PROBE_DEBOUNCE_MS = '200';
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    let n = 0;
+    __setDeps({ detectContent: async () => {
+      n += 1;
+      if (n === 1) return { blackout: true, silence: false, freeze: false, reasons: ['blackout(1.0s)'], durations: { black: 1.0, silence: 0, freeze: 0 } };
+      return { blackout: false, silence: false, freeze: false, reasons: [], durations: { black: 0, silence: 0, freeze: 0 } };
+    } });
+    const ok = await waitFor(() => rooms.get(room.id).fillerActive === true, 600);
+    assert.equal(ok, false, '单次抖动不应触发兜底');
+    assert.equal(rooms.get(room.id).fillerActive, false);
+  });
+
+  test('内容静音持续异常 → 切垫片且原因含 silence（FR-11.2/11.4）', async () => {
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.CONTENT_PROBE_DEBOUNCE_MS = '30';
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    __setDeps({ detectContent: async () => ({ blackout: false, silence: true, freeze: false, reasons: ['silence(1.5s)'], durations: { black: 0, silence: 1.5, freeze: 0 } }) });
+    const ok = await waitFor(() => rooms.get(room.id).fillerActive === true);
+    assert.ok(ok);
+    assert.ok(rooms.get(room.id).lastContentProbe.causes.some((c) => c.startsWith('silence')));
+  });
+
+  test('内容卡顿（冻结）持续异常 → 切垫片且原因含 freeze（FR-11.2/11.4）', async () => {
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.CONTENT_PROBE_DEBOUNCE_MS = '30';
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    __setDeps({ detectContent: async () => ({ blackout: false, silence: false, freeze: true, reasons: ['freeze(3.0s)'], durations: { black: 0, silence: 0, freeze: 3.0 } }) });
+    const ok = await waitFor(() => rooms.get(room.id).fillerActive === true);
+    assert.ok(ok);
+    assert.ok(rooms.get(room.id).lastContentProbe.causes.some((c) => c.startsWith('freeze')));
+  });
+
+  test('探测失败保守不误切（FR-11.5）', async () => {
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.CONTENT_PROBE_DEBOUNCE_MS = '30';
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    __setDeps({ detectContent: async () => { throw new Error('probe boom'); } });
+    const ok = await waitFor(() => rooms.get(room.id).fillerActive === true, 400);
+    assert.equal(ok, false, '探测失败不应切垫片');
+    assert.equal(rooms.get(room.id).fillerActive, false);
+  });
+
+  test('fallbackToFiller 记录内容原因，resumeFromFiller 清理（FR-11.4）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    dispatchCalls.length = 0;
+    await fallbackToFiller(room.id, { reason: 'content', causes: ['blackout(2.0s)', 'silence(1.0s)'], durations: { black: 2.0, silence: 1.0, freeze: 0 } });
+    const r = rooms.get(room.id);
+    assert.equal(r.fillerActive, true);
+    assert.ok(r.lastContentProbe && r.lastContentProbe.causes.length === 2, '应记录两类原因');
+    await resumeFromFiller(room.id);
+    assert.equal(rooms.get(room.id).lastContentProbe, null, '恢复应清理内容异常记录');
+    assert.equal(rooms.get(room.id).fillerActive, false);
   });
 });

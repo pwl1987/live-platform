@@ -9,6 +9,7 @@ import { getTuning } from './tuning.js';
 import { stopDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
 import { safeProbeStream, escapeFilterText, validateRoomStreamName } from './ffmpeg-safe.js';
+import { detectContentAnomaly } from './content-probe.js';
 import { assertCronSource, assertCronConfig } from './cron-utils.js';
 import fs from 'fs';
 import path from 'path';
@@ -21,6 +22,12 @@ if (!fs.existsSync(LIST_DIR)) fs.mkdirSync(LIST_DIR, { recursive: true });
 const sourceMonitors = new Map();
 // 兜底 debounce 定时器（房间id → setTimeout），断源去抖后触发 fallback
 const fallbackTimers = new Map();
+// 内容异常去抖定时器（房间id → {since}），内容级探测持续异常达阈值才触发 fallback（FR-11.3）
+const contentAnomalyTimers = new Map();
+function clearContentAnomaly(id) {
+  const t = contentAnomalyTimers.get(id);
+  if (t) contentAnomalyTimers.delete(id);
+}
 
 // ---- 注入接缝：便于单测经 __setDeps 隔离 zlm / ffmpeg 服务派发 / docker 编排 ----
 let _zlm = zlm;
@@ -29,6 +36,7 @@ let _cancelJobDispatch = cancelJobDispatch;
 let _createAndStart = createAndStart;
 let _removeContainer = removeContainer;
 let _probeStream = safeProbeStream;
+let _detectContent = detectContentAnomaly;
 export function __setDeps(deps = {}) {
   if (deps.zlm) _zlm = deps.zlm;
   if (deps.dispatchJob) _dispatchJob = deps.dispatchJob;
@@ -36,6 +44,7 @@ export function __setDeps(deps = {}) {
   if (deps.createAndStart) _createAndStart = deps.createAndStart;
   if (deps.removeContainer) _removeContainer = deps.removeContainer;
   if (deps.probeStream) _probeStream = deps.probeStream;
+  if (deps.detectContent) _detectContent = deps.detectContent;
 }
 export function __resetDeps() {
   _zlm = zlm;
@@ -44,6 +53,7 @@ export function __resetDeps() {
   _createAndStart = createAndStart;
   _removeContainer = removeContainer;
   _probeStream = safeProbeStream;
+  _detectContent = detectContentAnomaly;
 }
 
 function defaultRoom({ name, stream, remark }) {
@@ -68,6 +78,7 @@ function defaultRoom({ name, stream, remark }) {
     transcode: null,      // { codec, profile, gop, vbitrate, resolution, fps, acodec, ar, preset, customArgs, active }
     overlays: [],         // 角标 [{ id, type, config, enabled }]
     switcher: null,       // { current:0|1|2, autoFailover, mainUrl, backupUrl, slateText, outStream }（FR-10.1）
+    contentProbe: null,   // { enabled?, blackDuration?, silenceDb?, freezeDuration? }（FR-11，内容级探测配置；有 filler 默认启用）
     // 运行时
     liveStartedAt: null,
     fillerContainer: null,
@@ -412,6 +423,7 @@ function stopSourceMonitor(id) {
   const t = sourceMonitors.get(id);
   if (t) clearInterval(t), sourceMonitors.delete(id);
   clearFallbackTimer(id);
+  clearContentAnomaly(id);
 }
 function clearFallbackTimer(id) {
   const f = fallbackTimers.get(id);
@@ -425,32 +437,61 @@ async function probeAndDecide(id) {
     const res = await _zlm.getMediaInfo({ app: 'live', stream: room.stream, schema: 'rtmp' });
     online = !!res.data?.online;
   } catch { /* getMediaInfo 失败视为离线，online 保持初始 false */ }
-  if (online) {
-    // 主源恢复：清除待触发兜底，若仍在兜底则自动切回（FR-9.4）
-    clearFallbackTimer(id);
-    if (room.fillerActive) await resumeFromFiller(id);
+  if (!online) {
+    // 主源离线（FR-9.2）：清内容异常累积，进入流级断源去抖兜底
+    clearContentAnomaly(id);
+    if (room.fillerActive) return; // 已在兜底，静默保持
+    if (!fallbackTimers.has(id)) {
+      const onTimeout = () => {
+        fallbackTimers.delete(id);
+        const r = store.get(id);
+        if (r && r.status === 'live') {
+          if (r.filler) fallbackToFiller(id).catch((e) => console.error('[room] fallback error:', e.message));
+          else rooms.stop(id).catch(() => { }); // 无垫片：保留旧语义（断源结束）
+        }
+      };
+      const delay = room.filler
+        ? Number(process.env.FILLER_FALLBACK_DEBOUNCE_MS || 3000)
+        : Number(process.env.SOURCE_END_DEBOUNCE_MS || 60000);
+      fallbackTimers.set(id, setTimeout(onTimeout, delay));
+    }
     return;
   }
-  // 主源离线
-  if (room.fillerActive) return; // 已在兜底，静默保持
-  if (!fallbackTimers.has(id)) {
-    const onTimeout = () => {
-      fallbackTimers.delete(id);
-      const r = store.get(id);
-      if (r && r.status === 'live') {
-        if (r.filler) fallbackToFiller(id).catch((e) => console.error('[room] fallback error:', e.message));
-        else rooms.stop(id).catch(() => { }); // 无垫片：保留旧语义（断源结束）
-      }
-    };
-    const delay = room.filler
-      ? Number(process.env.FILLER_FALLBACK_DEBOUNCE_MS || 3000)
-      : Number(process.env.SOURCE_END_DEBOUNCE_MS || 60000);
-    fallbackTimers.set(id, setTimeout(onTimeout, delay));
+  // 主源在线：处理兜底恢复 / 内容级探测
+  clearFallbackTimer(id);
+  if (room.fillerActive) {
+    // 已在兜底：流级兜底（无 contentProbe 记录）主源在线即恢复；内容级兜底保持垫片
+    // （探测对象是 live/<stream> 此时已是垫片流，无法判定主源内容是否恢复，探测无意义会引发振荡），
+    // 等待人工 resume 或流重连重建（FR-11 已知降级）
+    if (!room.lastContentProbe) await resumeFromFiller(id);
+    return;
+  }
+  if (!isContentProbeEnabled(room)) return;
+  try {
+    const anomaly = await _detectContent(`rtmp://zlm:1935/live/${room.stream}`, {
+      durationMs: Number(process.env.CONTENT_PROBE_DURATION_MS || 3000),
+    });
+    if (!anomaly.reasons.length) { clearContentAnomaly(id); return; }
+    // 内容异常：去抖窗口内累积，达阈值才切垫片（FR-11.3，避免抖动误切）
+    if (!contentAnomalyTimers.has(id)) contentAnomalyTimers.set(id, { since: Date.now() });
+    const elapsed = Date.now() - contentAnomalyTimers.get(id).since;
+    if (elapsed >= Number(process.env.CONTENT_PROBE_DEBOUNCE_MS || 8000)) {
+      clearContentAnomaly(id);
+      await fallbackToFiller(id, { reason: 'content', causes: anomaly.reasons, durations: anomaly.durations });
+    }
+  } catch (e) {
+    // 探测失败保守：不触发、不清累积（下次成功再判定），避免误切（FR-11.5）
+    console.warn(`[room] ${room.stream} 内容探测失败，保守不切垫片: ${e && e.message}`);
   }
 }
 
-// 断源兜底：把垫片 republish 到 live/<stream>（主源已无发布者，无冲突），观众零黑屏（FR-9.2/9.6）
-export async function fallbackToFiller(id) {
+// 内容探测启用条件：需有兜底能力（filler），或显式开启 contentProbe.enabled（FR-11.2）
+function isContentProbeEnabled(room) {
+  return !!(room.contentProbe?.enabled ?? room.filler);
+}
+
+// 断源/内容异常兜底：把垫片 republish 到 live/<stream>（主源已无发布者/被判定异常，无冲突），观众零黑屏（FR-9.2/9.6 / FR-11）
+export async function fallbackToFiller(id, meta = {}) {
   const room = store.get(id);
   if (!room || room.status !== 'live' || room.fillerActive) return;
   // FR-9.3：兜底期间暂停转码，避免垫片被转码读回形成反馈环
@@ -459,8 +500,18 @@ export async function fallbackToFiller(id) {
     store.update(id, { transcode: { ...room.transcode, active: false } });
   }
   const extra = await startFiller(room);
-  store.update(id, { ...extra, fillerActive: true });
-  console.log(`[room] ${room.stream} 源断开，已自动兜底垫片`);
+  const patch = { ...extra, fillerActive: true };
+  // FR-11.4：内容异常触发时记录原因，供排查；流级断源触发则不含 lastContentProbe
+  if (meta.reason) {
+    patch.lastContentProbe = {
+      reason: meta.reason,
+      causes: meta.causes || [],
+      durations: meta.durations || {},
+      at: new Date().toISOString(),
+    };
+  }
+  store.update(id, patch);
+  console.log(`[room] ${room.stream} 源断开/内容异常，已自动兜底垫片${meta.reason ? ' 原因=' + (meta.causes || []).join(',') : ''}`);
 }
 
 // 主源恢复：先停垫片再重启主源/转码，避免双发布（NFR-AVAIL-01）
@@ -472,7 +523,8 @@ export async function resumeFromFiller(id) {
     if (room.source?.mode === 'pull') store.update(id, { source: { ...room.source, ...(await startSource(room)) } });
     if (room.transcode) store.update(id, { transcode: { ...room.transcode, active: true, ...(await startTranscode(room)) } });
   } catch (e) { console.error('[room] resume error:', e.message); }
-  store.update(id, { fillerContainer: null, fillerActive: false });
+  // FR-11.4：恢复时清理内容探测记录（双发布期间内容探测应静默，由 filler 内容判断自洽）
+  store.update(id, { fillerContainer: null, fillerActive: false, lastContentProbe: null });
   console.log(`[room] ${room.stream} 主源恢复，已自动切回`);
 }
 
