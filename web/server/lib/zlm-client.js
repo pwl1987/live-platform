@@ -108,6 +108,20 @@ async function get(api, params = {}, isRetry = false) {
 
 // ============ 服务器/配置 ============
 export const getServerConfig = () => get('getServerConfig');
+
+// ============ A-2 能力探针：ZLM 多源 URL failover（FR-15 / 5-1）============
+// PRD §8 标注 A-2（addStreamProxy 多源 url ';' 自动 failover）为"未定/待实测"。
+// 默认保守：未确证前不乐观启用原生多源路径，由 web 侧软 failover 保证（降级安全）。
+// 运维在确证 ZLM 版本支持后调用 setNativeMultiSourceSupported(true) 启用原生路径。
+let nativeMultiSourceSupported = false;
+export function setNativeMultiSourceSupported(v) { nativeMultiSourceSupported = !!v; }
+export function isNativeMultiSourceSupported() { return nativeMultiSourceSupported; }
+export async function probeNativeMultiSource() {
+  // 真实能力以运维确证结果为准（默认 false 保守），避免依赖版本号猜测误启用导致无声失败。
+  // 此处仅做连通性确认，不强行推断版本。
+  try { await getServerConfig(); return nativeMultiSourceSupported; }
+  catch { return false; }
+}
 export const setServerConfig = (params) => get('setServerConfig', params);
 export const getStatistic = () => get('getStatistic');
 export const getThreadsLoad = () => get('getThreadsLoad');
@@ -124,14 +138,19 @@ export const kickSession = (id) => get('kick_session', { id });
 
 // ============ 拉流代理 (核心: 拉取 RTSP/RTMP/HLS/UDP 源) ============
 // vhost/app/stream 定义输出流名; url 是源地址; rtp_type 仅RTSP有效(0=tcp,1=udp,2=组播)
-export const addStreamProxy = (params) => get('addStreamProxy', {
-  vhost: '__defaultVhost__',
-  app: 'live',
-  enable_hls: 1,
-  enable_mp4: 0,
-  retry_count: -1,   // 无限重试
-  ...params,
-});
+export const addStreamProxy = (params = {}) => {
+  const p = {
+    vhost: '__defaultVhost__',
+    app: 'live',
+    enable_hls: 1,
+    enable_mp4: 0,
+    retry_count: -1,   // 无限重试
+    ...params,
+  };
+  // A-2：多源 URL 用 ';' 连接交给 ZLM 原生 failover（FR-15）；单源/不支持时退化为单 url
+  if (Array.isArray(p.url)) p.url = p.url.filter(Boolean).join(';');
+  return get('addStreamProxy', p);
+};
 export const delStreamProxy = (key) => get('delStreamProxy', { key });
 
 // 兜底: 用 ffmpeg 拉任意源(ZLM 原生不支持的协议, 如 UDP 组播)

@@ -10,10 +10,15 @@ import express from 'express';
 
 let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms;
 let reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop;
+let startSource, probeAndDecide, failoverToBackup, revertToMain, getSourceUrls, isFailoverEnabled;
 let dispatchCalls, cancelCalls, createCalls, zlmCalls;
 let adoptCalls, runningJobs, queryJobImpl, ffmpegUp, throwFor, mediaOnline;
 let mediaList = [];
 let mediaRecording = false;
+let fakeProbeResult = undefined;
+let fakeProbe = async () => fakeProbeResult;
+let zlmProxyArgs = [];
+let nativeMultiSource = false;
 let tmp;
 
 // 直接复用 job-dispatch 的 registry 接缝：种子孤儿 job（adoptJob）与清理（__resetDeps），
@@ -25,6 +30,7 @@ function injectFakes() {
   cancelCalls = [];
   createCalls = [];
   zlmCalls = [];
+  zlmProxyArgs = [];
   adoptCalls = [];
   runningJobs = new Set();
   throwFor = new Set();
@@ -42,7 +48,8 @@ function injectFakes() {
   const fakeZlm = {
     getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: mediaOnline } }; },
     getMediaList: async () => ({ data: mediaList }),
-    addStreamProxy: async () => { zlmCalls.push('addStreamProxy'); return { data: { key: 'k' } }; },
+    addStreamProxy: async (p) => { zlmCalls.push('addStreamProxy'); zlmProxyArgs.push(p); return { data: { key: 'k' } }; },
+    isNativeMultiSourceSupported: () => nativeMultiSource,
     delStreamProxy: async () => { zlmCalls.push('delStreamProxy'); return {}; },
     addFFmpegSource: async () => { zlmCalls.push('addFFmpegSource'); return { data: { key: 'k' } }; },
     delFFmpegSource: async () => { zlmCalls.push('delFFmpegSource'); return {}; },
@@ -59,7 +66,7 @@ function injectFakes() {
     zlm: fakeZlm,
     dispatchJob: fakeDispatch,
     cancelJobDispatch: fakeCancel,
-    probeStream: async () => { },
+    probeStream: fakeProbe,
     detectContent: async () => ({ reasons: [] }),
     adoptJob: fakeAdopt,
     queryJobStatus: fakeQuery,
@@ -80,7 +87,8 @@ before(async () => {
   process.env.CONFIG_PATH = tmp;
   process.env.HOST_CONFIG_PATH = tmp;
   ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms,
-    reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop } =
+    reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop,
+    startSource, probeAndDecide, failoverToBackup, revertToMain, getSourceUrls, isFailoverEnabled } =
     await import('../room-manager.js'));
   // 注入 transcode-manager 的硬件加速探测桩，避免测试触达 ffmpeg 服务 socket
   const tm = await import('../transcode-manager.js');
@@ -679,5 +687,91 @@ describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-
     } finally {
       server.close();
     }
+  });
+});
+
+describe('Story 5.1 多源 failover（FR-15 / A-2）', () => {
+  test('getSourceUrls / isFailoverEnabled：兼容单源，多源+enabled 才生效', () => {
+    assert.deepEqual(getSourceUrls({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://a' } }), ['rtmp://a']);
+    assert.deepEqual(getSourceUrls({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'] } }), ['rtmp://a', 'rtmp://b']);
+    assert.equal(isFailoverEnabled({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://a', failover: { enabled: true } } }), false, '单源不应启用 failover');
+    assert.equal(isFailoverEnabled({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true } } }), true);
+  });
+
+  test('startSource 原生多源（strategy=native + 探针 true）：一次 addStreamProxy 传多源数组', async () => {
+    nativeMultiSource = true;
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true, strategy: 'native' } } });
+    const r = await startSource(rooms.get(room.id));
+    const last = zlmProxyArgs[zlmProxyArgs.length - 1];
+    assert.ok(Array.isArray(last.url), '原生多源应传 url 数组');
+    assert.deepEqual(last.url, ['rtmp://a', 'rtmp://b']);
+    assert.equal(r.method, 'streamProxyMulti');
+    assert.equal(r.activeUrl, 'rtmp://a');
+    assert.equal(r.usingBackup, false);
+    nativeMultiSource = false;
+  });
+
+  test('startSource 软 failover（默认 auto + 探针 false）：仅拉主源，断流由监控软切', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true } } });
+    const r = await startSource(rooms.get(room.id));
+    const last = zlmProxyArgs[zlmProxyArgs.length - 1];
+    assert.equal(last.url, 'rtmp://a', '软 failover 不应一次传多源');
+    assert.equal(r.method, 'streamProxy');
+    assert.equal(r.activeUrl, 'rtmp://a');
+    assert.equal(r.usingBackup, false);
+  });
+
+  test('failoverToBackup：主源断后切备源，有 filler 先兜底零黑屏', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true } } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    const before = rooms.get(room.id);
+    assert.equal(before.source.activeUrl, 'rtmp://a');
+    assert.equal(before.source.usingBackup, false);
+    await failoverToBackup(room.id);
+    const after = rooms.get(room.id);
+    assert.equal(after.source.activeUrl, 'rtmp://b', '应切到备源');
+    assert.equal(after.source.usingBackup, true);
+    assert.equal(after.fillerActive, true, '有 filler 时应先启垫片兜底零黑屏');
+    assert.ok(zlmCalls.includes('delStreamProxy'), '应停旧主源代理');
+    const backupCall = zlmProxyArgs.find((p) => p.url === 'rtmp://b');
+    assert.ok(backupCall, '应 addStreamProxy 拉备源');
+  });
+
+  test('probeAndDecide：主源离线经去抖后自动软 failover 切备源', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true } } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    mediaOnline = false; // 主源（live/<stream>）离线
+    process.env.FILLER_FALLBACK_DEBOUNCE_MS = '1';
+    await probeAndDecide(room.id);
+    await new Promise((r) => setTimeout(r, 30)); // 等去抖 timer 触发 failover
+    const after = rooms.get(room.id);
+    assert.equal(after.source.activeUrl, 'rtmp://b');
+    assert.equal(after.source.usingBackup, true);
+    process.env.FILLER_FALLBACK_DEBOUNCE_MS = '3000';
+  });
+
+  test('probeAndDecide：备源在线 + 主源探测恢复 + autoRevert 自动切回主源', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', urls: ['rtmp://a', 'rtmp://b'], failover: { enabled: true } } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    // 先触发软 failover 到备源
+    mediaOnline = false;
+    process.env.FILLER_FALLBACK_DEBOUNCE_MS = '1';
+    await probeAndDecide(room.id);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(rooms.get(room.id).source.activeUrl, 'rtmp://b');
+    // 主源恢复
+    mediaOnline = true;
+    fakeProbeResult = 'ok'; // 主源探测恢复
+    process.env.FAILOVER_REVERT_PROBE_MS = '1';
+    await probeAndDecide(room.id);
+    const after = rooms.get(room.id);
+    assert.equal(after.source.activeUrl, 'rtmp://a', 'autoRevert 应切回主源');
+    assert.equal(after.source.usingBackup, false);
+    fakeProbeResult = undefined;
+    process.env.FILLER_FALLBACK_DEBOUNCE_MS = '3000';
+    process.env.FAILOVER_REVERT_PROBE_MS = '15000';
   });
 });

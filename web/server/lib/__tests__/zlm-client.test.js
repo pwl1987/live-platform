@@ -88,3 +88,39 @@ test('并发 401 共享单次重读（防风暴）', async () => {
     mock.reset();
   }
 });
+
+// ============ 5-1 多源 failover（FR-15 / A-2）============
+test('addStreamProxy 多源 url 数组用 ; 拼接（A-2 原生多源）', async () => {
+  let got = null;
+  mock.method(axios, 'get', async (_url, opts) => { got = opts.params; return { data: { code: 0, data: { key: 'k' } } }; });
+  try {
+    const r = await zlm.addStreamProxy({ app: 'live', stream: 's1', url: ['rtmp://a', 'rtmp://b'] });
+    assert.equal(r.code, 0);
+    assert.equal(got.url, 'rtmp://a;rtmp://b');
+    assert.equal(got.app, 'live');
+  } finally { mock.reset(); }
+});
+
+test('addStreamProxy 单源 url 不变', async () => {
+  let got = null;
+  mock.method(axios, 'get', async (_url, opts) => { got = opts.params; return { data: { code: 0, data: { key: 'k' } } }; });
+  try {
+    await zlm.addStreamProxy({ app: 'live', stream: 's1', url: 'rtmp://a' });
+    assert.equal(got.url, 'rtmp://a');
+  } finally { mock.reset(); }
+});
+
+test('A-2 能力探针默认保守 false；setNativeMultiSourceSupported 可开启', async () => {
+  assert.equal(zlm.isNativeMultiSourceSupported(), false);
+  zlm.setNativeMultiSourceSupported(true);
+  assert.equal(zlm.isNativeMultiSourceSupported(), true);
+  zlm.setNativeMultiSourceSupported(false); // 还原，避免影响他测
+});
+
+test('probeNativeMultiSource 连通时返回当前能力标志（默认 false 保守）', async () => {
+  mock.method(axios, 'get', async () => ({ data: { code: 0, data: { ok: true } } }));
+  try {
+    const r = await zlm.probeNativeMultiSource();
+    assert.equal(r, false);
+  } finally { mock.reset(); }
+});

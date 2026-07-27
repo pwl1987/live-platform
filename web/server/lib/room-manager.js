@@ -73,7 +73,7 @@ function defaultRoom({ name, stream, remark }) {
     // 垫片（预直播用）
     filler: null,         // { type:'image'|'video', file, text }
     // 各功能配置
-    source: null,         // { mode:'push'|'pull', type, url, active }
+    source: null,         // { mode:'push'|'pull', type, url, urls?[], failover?, activeUrl?, usingBackup? }（FR-15 多源）
     epg: null,            // { programs:[], loop:'none'|'daily'|'weekly', active }
     forwards: [],         // [{ name, url, schema, useTranscode, transcodeId }]
     record: null,         // { mode:'manual'|'live'|'single'|'daily'|'weekly', startCron, stopCron, rename, useTranscode }
@@ -675,19 +675,116 @@ export function stopReconcileLoop() {
 }
 
 // ============ 拉源/假直播/转推/转码 启停（沿用现有逻辑）============
-async function startSource(room) {
+// ============ 多源 failover 辅助（FR-15 / 5-1）============
+// 取房间可拉源列表（主→备…），兼容旧单源 `url`
+export function getSourceUrls(room) {
+  const s = room.source;
+  if (!s) return [];
+  if (Array.isArray(s.urls)) return s.urls.filter(Boolean);
+  if (s.url) return [s.url];
+  return [];
+}
+// failover 策略：'auto'（跟随探针，默认）| 'native'（强制 ZLM 原生多源）| 'soft'（web 软切）
+function failoverStrategy(room) { return room.source?.failover?.strategy || 'auto'; }
+// failover 是否启用：需显式 enabled 且配置了 >1 个源
+export function isFailoverEnabled(room) { return !!(room.source?.failover?.enabled) && getSourceUrls(room).length > 1; }
+// 当前 activeUrl 之后是否还有未尝试的备源
+function hasMoreBackup(room) {
+  const urls = getSourceUrls(room);
+  const cur = room.source?.activeUrl || urls[0];
+  return urls.indexOf(cur) < urls.length - 1;
+}
+// 主源恢复是否自动回切（默认开启）
+function autoRevertEnabled(room) { return room.source?.failover?.autoRevert !== false; }
+
+// 启动拉源；多源 failover 下按策略决定"原生多源一次拉"或"先主源、断流软切"
+export async function startSource(room) {
   if (!room.source || room.source.mode !== 'pull') return {};
-  const { type, url } = room.source;
+  const { type } = room.source;
+  const urls = getSourceUrls(room);
+  if (!urls.length) return {};
+  // activeUrl 优先（软 failover 后切回/切换到备源时沿用，保证幂等重挂 FR-12.4）
+  const primary = (room.source.activeUrl && urls.includes(room.source.activeUrl)) ? room.source.activeUrl : urls[0];
+  const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
+  const useNative = failoverStrategy(room) === 'native'
+    && typeof _zlm.isNativeMultiSourceSupported === 'function'
+    && _zlm.isNativeMultiSourceSupported();
   if (['rtsp', 'rtmp', 'hls'].includes(type)) {
-    const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
-    const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
-    return { proxyKey: res.data?.key };
+    // A-2：ZLM 原生多源 failover——一次 addStreamProxy 传 ';' 连接的多个源；否则仅主源（软 failover）
+    const urlArg = (useNative && urls.length > 1) ? urls : primary;
+    const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url: urlArg, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
+    return {
+      proxyKey: res.data?.key,
+      method: (useNative && urls.length > 1) ? 'streamProxyMulti' : 'streamProxy',
+      activeUrl: primary,
+      usingBackup: primary !== urls[0],
+    };
   }
   if (type === 'udp' || type === 'udp_multicast') {
-    const res = await _zlm.addFFmpegSource({ src_url: url, dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
-    return { proxyKey: res.data?.key, method: 'ffmpeg' };
+    // UDP 兜底不支持 ZLM 原生多源，退化为软 failover（仅主源，断流切备）
+    const res = await _zlm.addFFmpegSource({ src_url: primary, dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
+    return { proxyKey: res.data?.key, method: 'ffmpeg', activeUrl: primary, usingBackup: primary !== urls[0] };
   }
   return {};
+}
+
+// 软 failover：主源断开后切到下一个可用备源（FR-15）
+// 兜底策略：有 filler 时先启垫片保证零黑屏（NFR-AVAIL-01），再切换代理；无 filler 直接切（可能短暂中断）
+export async function failoverToBackup(id) {
+  const room = store.get(id);
+  if (!room || room.status !== 'live' || !isFailoverEnabled(room)) return;
+  const urls = getSourceUrls(room);
+  const cur = room.source.activeUrl || urls[0];
+  const next = urls[urls.indexOf(cur) + 1];
+  if (!next) return; // 无更多备源
+  if (room.filler && !room.fillerActive) {
+    await fallbackToFiller(id).catch(() => { });
+  }
+  await stopSource(room);
+  const type = room.source.type;
+  const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
+  let proxyKey = room.source.proxyKey;
+  try {
+    if (['rtsp', 'rtmp', 'hls'].includes(type)) {
+      const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url: next, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
+      proxyKey = res.data?.key;
+    } else if (type === 'udp' || type === 'udp_multicast') {
+      const res = await _zlm.addFFmpegSource({ src_url: next, dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
+      proxyKey = res.data?.key;
+    } else return;
+  } catch (e) {
+    console.error(`[room] ${room.stream} 切备源(${next})失败: ${e.message}`);
+    return;
+  }
+  store.update(id, { source: { ...room.source, proxyKey, activeUrl: next, usingBackup: true } });
+  console.log(`[room] ${room.stream} 主源(${cur})断开，已切备源(${next})`);
+}
+
+// 主源恢复自动回切（autoRevert）：停备源代理，重启主源
+export async function revertToMain(id) {
+  const room = store.get(id);
+  if (!room || room.status !== 'live' || !room.source?.usingBackup) return;
+  await stopSource(room);
+  if (room.filler && !room.fillerActive) await fallbackToFiller(id).catch(() => { });
+  const urls = getSourceUrls(room);
+  const type = room.source.type;
+  const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
+  let proxyKey = room.source.proxyKey;
+  try {
+    if (['rtsp', 'rtmp', 'hls'].includes(type)) {
+      const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url: urls[0], ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
+      proxyKey = res.data?.key;
+    } else if (type === 'udp' || type === 'udp_multicast') {
+      const res = await _zlm.addFFmpegSource({ src_url: urls[0], dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
+      proxyKey = res.data?.key;
+    } else return;
+  } catch (e) {
+    console.error(`[room] ${room.stream} 切回主源失败: ${e.message}`);
+    return;
+  }
+  store.update(id, { source: { ...room.source, proxyKey, activeUrl: urls[0], usingBackup: false } });
+  if (room.fillerActive) await resumeFromFiller(id).catch(() => { });
+  console.log(`[room] ${room.stream} 主源恢复，已从备源切回`);
 }
 async function stopSource(room) {
   if (room.source?.proxyKey) {
@@ -852,12 +949,12 @@ export const rooms = {
 };
 
 // 源断开监控：live 状态探测主源，断源自动兜底垫片 / 恢复自动切回（FR-9 / NFR-AVAIL-01）
-function startSourceMonitor(id) {
+export function startSourceMonitor(id) {
   stopSourceMonitor(id);
   const timer = setInterval(() => probeAndDecide(id), Number(process.env.FILLER_MONITOR_INTERVAL_MS || 10000));
   sourceMonitors.set(id, timer);
 }
-function stopSourceMonitor(id) {
+export function stopSourceMonitor(id) {
   const t = sourceMonitors.get(id);
   if (t) clearInterval(t), sourceMonitors.delete(id);
   clearFallbackTimer(id);
@@ -867,7 +964,7 @@ function clearFallbackTimer(id) {
   const f = fallbackTimers.get(id);
   if (f) clearTimeout(f), fallbackTimers.delete(id);
 }
-async function probeAndDecide(id) {
+export async function probeAndDecide(id) {
   const room = store.get(id);
   if (!room || room.status !== 'live') { stopSourceMonitor(id); return; }
   let online = false;
@@ -883,9 +980,14 @@ async function probeAndDecide(id) {
       const onTimeout = () => {
         fallbackTimers.delete(id);
         const r = store.get(id);
-        if (r && r.status === 'live') {
-          if (r.filler) fallbackToFiller(id).catch((e) => console.error('[room] fallback error:', e.message));
-          else rooms.stop(id).catch(() => { }); // 无垫片：保留旧语义（断源结束）
+        if (!r || r.status !== 'live') return;
+        // 多源 failover：优先切备源（FR-15），失败/无备源再降级垫片或停播
+        if (isFailoverEnabled(r) && hasMoreBackup(r)) {
+          failoverToBackup(id).catch((e) => console.error('[room] failover error:', e.message));
+        } else if (r.filler) {
+          fallbackToFiller(id).catch((e) => console.error('[room] fallback error:', e.message));
+        } else {
+          rooms.stop(id).catch(() => { }); // 无垫片：保留旧语义（断源结束）
         }
       };
       const delay = room.filler
@@ -897,6 +999,20 @@ async function probeAndDecide(id) {
   }
   // 主源在线：处理兜底恢复 / 内容级探测
   clearFallbackTimer(id);
+  // 软 failover 已切备源：备源在线时，若开启 autoRevert 且主源探测恢复，则切回主源（FR-15）
+  if (room.source?.usingBackup && autoRevertEnabled(room) && failoverStrategy(room) !== 'native') {
+    const now = Date.now();
+    const lastProbe = room.source?.lastMainProbeAt || 0;
+    const probeEvery = Number(process.env.FAILOVER_REVERT_PROBE_MS || 15000);
+    if (now - lastProbe > probeEvery) {
+      store.update(id, { source: { ...room.source, lastMainProbeAt: now } });
+      try {
+        const urls = getSourceUrls(room);
+        const out = await _probeStream(urls[0]);
+        if (out) { await revertToMain(id); return; }
+      } catch { /* 主源仍不可达，保守不切回 */ }
+    }
+  }
   if (room.fillerActive) {
     // 已在兜底：流级兜底（无 contentProbe 记录）主源在线即恢复；内容级兜底保持垫片
     // （探测对象是 live/<stream> 此时已是垫片流，无法判定主源内容是否恢复，探测无意义会引发振荡），
