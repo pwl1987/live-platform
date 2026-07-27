@@ -41,7 +41,7 @@ echo "$ME" | grep -q '"role":"admin"' || fail "/api/me 未返回 admin"
 echo "==> 就绪探针 /api/health (校验 ZLM + ffmpeg 服务可达，带重试容启动延迟)"
 READY=0
 for _ in $(seq 1 36); do
-  HEALTH="$(curl -fsS -b "$JAR" "$BASE/api/health" || true)"
+  HEALTH="$(curl -sS -b "$JAR" "$BASE/api/health" || true)"
   if echo "$HEALTH" | grep -q '"status":"ok"'; then READY=1; break; fi
   sleep 5
 done
