@@ -2,16 +2,31 @@ import { useEffect, useState } from 'react';
 import { Card, Descriptions, Tag, Button, App, Row, Col, Statistic, Skeleton, Alert, Input, QRCode, Modal, Space, Typography } from 'antd';
 import { ReloadOutlined, CheckCircleOutlined, CloseCircleOutlined, CloudServerOutlined, CodeOutlined, ThunderboltOutlined, SafetyOutlined } from '@ant-design/icons';
 import api from '../api';
+import type { ApiError } from '../types';
 
 function uptimeFmt(s: number) {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d > 0 ? `${d}天${h}小时` : h > 0 ? `${h}小时${m}分` : `${m}分钟`;
 }
 
+interface Health {
+  ok?: boolean;
+  error?: string;
+}
+interface DashData {
+  host?: {
+    uptime?: number;
+    hostname?: string;
+    platform?: string;
+    memory?: { used: number; total: number };
+    cpu?: { cores?: number };
+  };
+}
+
 export default function Settings() {
   const { message } = App.useApp();
-  const [health, setHealth] = useState<any>(null);
-  const [dash, setDash] = useState<any>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [dash, setDash] = useState<DashData | null>(null);
   const [loading, setLoading] = useState(true);
 
   // ===== 两步验证（2FA）状态 =====
@@ -24,35 +39,42 @@ export default function Settings() {
 
   const load = async () => {
     setLoading(true);
-    try { setHealth(await api.health()); setDash(await api.dashboard()); }
-    catch (e: any) { message.error(e.message); }
-    finally { setLoading(false); }
+    try { setHealth((await api.health()).data); setDash((await api.dashboard()).data); }
+    catch (e) {
+      const err = e as ApiError;
+      message.error(err.message || '加载失败');
+    } finally { setLoading(false); }
   };
   const loadTf = async () => {
-    try { const s: any = await api.twoFactor.status(); setTf({ enabled: !!s.enabled, available: !!s.available }); }
+    try { const s = await api.twoFactor.status(); setTf({ enabled: !!s.data.enabled, available: !!s.data.available }); }
     catch { setTf({ enabled: false, available: true }); }
   };
-  useEffect(() => { load(); loadTf(); }, []);
+  useEffect(() => { load(); loadTf(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 仅挂载时加载两步验证状态
 
   const startSetup = async () => {
     try {
-      const r: any = await api.twoFactor.setup();
-      setSetup({ secret: r.secret, otpauth: r.otpauth });
+      const r = await api.twoFactor.setup();
+      setSetup({ secret: r.data.secret, otpauth: r.data.otpauth });
       setConfirmToken('');
       setRecovery(null);
-    } catch (e: any) { message.error(e.response?.data?.error || '生成密钥失败'); }
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '生成密钥失败');
+    }
   };
   const confirmSetup = async () => {
     setConfirming(true);
     try {
-      const r: any = await api.twoFactor.confirm(confirmToken);
-      setRecovery(r.recoveryCodes || null);
+      const r = await api.twoFactor.confirm(confirmToken);
+      setRecovery(r.data.recoveryCodes || null);
       setSetup(null);
       setConfirmToken('');
       message.success('两步验证已启用');
       loadTf();
-    } catch (e: any) { message.error(e.response?.data?.error || '验证失败'); }
-    finally { setConfirming(false); }
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '验证失败');
+    } finally { setConfirming(false); }
   };
   const openTokenModal = (action: 'disable' | 'regen') => setTokenModal({ open: true, action, value: '' });
   const doTokenAction = async () => {
@@ -64,12 +86,15 @@ export default function Settings() {
         message.success('已禁用两步验证');
         setTf({ enabled: false, available: true });
       } else {
-        const r: any = await api.twoFactor.regenerate(value);
-        setRecovery(r.recoveryCodes || null);
+        const r = await api.twoFactor.regenerate(value);
+        setRecovery(r.data.recoveryCodes || null);
         message.success('恢复码已重新生成（旧码全部作废）');
       }
       setTokenModal({ open: false, action: null, value: '' });
-    } catch (e: any) { message.error(e.response?.data?.error || '操作失败'); }
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '操作失败');
+    }
   };
 
   if (loading && !health) return <Card className="lp-content-card"><Skeleton active paragraph={{ rows: 6 }} /></Card>;
@@ -83,7 +108,7 @@ export default function Settings() {
           </Card>
         </Col>
         <Col span={8}>
-          <Card className="lp-stat-card"><Statistic title="运行时间" value={dash?.host ? uptimeFmt(dash.host.uptime) : '—'} prefix={<CloudServerOutlined />} /></Card>
+          <Card className="lp-stat-card"><Statistic title="运行时间" value={dash?.host ? uptimeFmt(dash.host.uptime ?? 0) : '—'} prefix={<CloudServerOutlined />} /></Card>
         </Col>
         <Col span={8}>
           <Card className="lp-stat-card"><Statistic title="CPU 核心" value={dash?.host?.cpu?.cores || '—'} suffix="核" /></Card>
@@ -95,7 +120,7 @@ export default function Settings() {
           <Descriptions.Item label="流媒体内核">ZLMediaKit 开源版（MIT 协议，可商用）</Descriptions.Item>
           <Descriptions.Item label="ZLM 状态">{health?.ok ? <Tag color="green">正常运行</Tag> : <Tag color="red">{health?.error || '异常'}</Tag>}</Descriptions.Item>
           <Descriptions.Item label="服务器">{dash?.host?.hostname} · {dash?.host?.platform}</Descriptions.Item>
-          <Descriptions.Item label="内存">{dash?.host ? `${(dash.host.memory.used / 1024 / 1024 / 1024).toFixed(1)} / ${(dash.host.memory.total / 1024 / 1024 / 1024).toFixed(1)} GB` : '—'}</Descriptions.Item>
+          <Descriptions.Item label="内存">{dash?.host?.memory ? `${(dash.host.memory.used / 1024 / 1024 / 1024).toFixed(1)} / ${(dash.host.memory.total / 1024 / 1024 / 1024).toFixed(1)} GB` : '—'}</Descriptions.Item>
         </Descriptions>
       </Card>
 

@@ -12,6 +12,20 @@ import { useUiStore } from '../stores/uiStore';
 import { cssVar } from '../theme/cssVar';
 import ReconcilePanel from '../components/ReconcilePanel';
 
+// 仪表盘数据契约（来自 /api/dashboard）
+interface StreamItem {
+  app?: string;
+  stream: string;
+  schema: string;
+  totalReaderCount?: number;
+  bytesSpeed?: number;
+}
+interface DashboardData {
+  host: { cpu: { usage: number; cores: number }; memory: { usage: number; used: number; total: number } };
+  containers: Array<{ name: string; type: string; status: string }>;
+  streams: { totalStreams: number; streams: StreamItem[] };
+}
+
 function fmtBytes(b: number) {
   if (!b) return '0';
   const u = ['B', 'K', 'M', 'G', 'T'];
@@ -20,18 +34,19 @@ function fmtBytes(b: number) {
 }
 
 export default function Dashboard() {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<DashboardData | null>(null);
   const [cpuHist, setCpuHist] = useState<number[]>(Array(40).fill(0));
   const [memHist, setMemHist] = useState<number[]>(Array(40).fill(0));
-  const timer = useRef<any>();
+  const timer = useRef<number>();
   const dark = useUiStore((s) => s.dark);
 
   const load = async () => {
     try {
-      const d: any = await api.dashboard();
-      setData(d);
-      setCpuHist((h) => [...h.slice(1), d.host.cpu.usage]);
-      setMemHist((h) => [...h.slice(1), d.host.memory.usage]);
+      const d = await api.dashboard();
+      const dd = d.data;
+      setData(dd);
+      setCpuHist((h) => [...h.slice(1), dd.host.cpu.usage]);
+      setMemHist((h) => [...h.slice(1), dd.host.memory.usage]);
     } catch { /* 忽略刷新失败 */ }
   };
   useEffect(() => { load(); timer.current = setInterval(load, 2000); return () => clearInterval(timer.current); }, []);
@@ -39,8 +54,8 @@ export default function Dashboard() {
   if (!data) return <Card className="lp-content-card"><Skeleton active paragraph={{ rows: 8 }} /></Card>;
   const { host, containers, streams } = data;
   const cpuAlert = host.cpu.usage > 80;
-  const totalViewers = streams.streams.reduce((s: number, x: any) => s + (x.totalReaderCount || 0), 0);
-  const totalBw = streams.streams.reduce((s: number, x: any) => s + (x.bytesSpeed || 0), 0);
+  const totalViewers = streams.streams.reduce((s: number, x: StreamItem) => s + (x.totalReaderCount || 0), 0);
+  const totalBw = streams.streams.reduce((s: number, x: StreamItem) => s + (x.bytesSpeed || 0), 0);
 
   const sparkOption = (hist: number[], color: string) => ({
     xAxis: { type: 'category', show: false, data: hist.map((_, i) => i) },
@@ -48,7 +63,7 @@ export default function Dashboard() {
     grid: { left: 0, right: 0, top: 2, bottom: 0 },
     series: [{ data: hist, type: 'line', smooth: true, symbol: 'none', lineStyle: { color, width: 2 },
       areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: color + '66' }, { offset: 1, color: color + '00' }] } } }],
-    tooltip: { trigger: 'axis', formatter: (p: any) => `${p[0].value.toFixed(1)}%` },
+    tooltip: { trigger: 'axis', formatter: (p: unknown) => { const arr = p as Array<{ value: number }>; return `${arr[0].value.toFixed(1)}%`; } },
   });
 
   const stats = [
@@ -122,7 +137,7 @@ export default function Dashboard() {
               {streams.totalStreams === 0 ? (
                 <div style={{ textAlign: 'center', padding: 32, color: 'var(--lp-text-dim)', fontSize: 13 }}>暂无活跃流</div>
               ) : (
-                <Table size="small" rowKey={(r: any) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
+                <Table size="small" rowKey={(r: StreamItem) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
                   { title: '流名', dataIndex: 'stream', render: (s: string) => <span style={{ fontWeight: 500 }}>{s}</span> },
                   { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{s}</Tag> },
                   { title: '观看', dataIndex: 'totalReaderCount', width: 60, render: (v: number) => <span style={{ color: v > 0 ? 'var(--lp-success)' : 'var(--lp-text-dim)' }}>{v}</span> },

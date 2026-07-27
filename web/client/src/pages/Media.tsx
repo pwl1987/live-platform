@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Card, Upload, Table, Button, App, Tabs, Tag, Empty } from 'antd';
+import { Card, Upload, Table, Button, App, Tabs, Tag, Empty, type UploadProps } from 'antd';
 import { ReloadOutlined, VideoCameraOutlined, FileImageOutlined, LoadingOutlined, LinkOutlined } from '@ant-design/icons';
 import api from '../api';
 
@@ -9,28 +9,42 @@ function fmtSize(b: number) {
   return (b / Math.pow(1024, i)).toFixed(1) + ' ' + u[i];
 }
 
+interface MediaItem {
+  name: string;
+  size?: number;
+  mtime?: number;
+  path?: string;
+  [k: string]: unknown;
+}
+interface MediaData {
+  videos: MediaItem[];
+  images: MediaItem[];
+  overlays: MediaItem[];
+}
+
 export default function Media() {
   const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState('videos');
-  const [data, setData] = useState<any>({ videos: [], images: [], overlays: [] });
+  const [data, setData] = useState<MediaData>({ videos: [], images: [], overlays: [] });
   const [, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   const load = async () => {
     setLoading(true);
-    try { setData((await api.media.list('all')) as any); }
+    try { setData((await api.media.list('all')).data); }
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
 
-  const uploadProps = {
+  const uploadProps: UploadProps = {
     showUploadList: false,
     multiple: true,
-    customRequest: async (req: any) => {
+    customRequest: async (req) => {
       setUploading(true);
+      const f = req.file as File;
       try {
-        await api.media.upload(req.file, activeTab === 'overlays' ? 'overlay' : undefined, (p) => req.onProgress({ percent: p }));
-        message.success(`${req.file.name} 上传成功`);
+        await api.media.upload(f, activeTab === 'overlays' ? 'overlay' : undefined, (p) => req.onProgress?.({ percent: p }));
+        message.success(`${f.name} 上传成功`);
         load();
       } catch { message.error('上传失败'); }
       finally { setUploading(false); }
@@ -38,7 +52,7 @@ export default function Media() {
   };
 
   const columns = [
-    { title: '文件名', dataIndex: 'name', render: (n: string, r: any) => (
+    { title: '文件名', dataIndex: 'name', render: (n: string, r: MediaItem) => (
       <span><span style={{ marginRight: 8 }}>{r.path?.includes('image') || r.path?.includes('overlay') ? <FileImageOutlined /> : <VideoCameraOutlined />}</span>{n}</span>
     )},
     { title: '大小', dataIndex: 'size', render: fmtSize, width: 100 },

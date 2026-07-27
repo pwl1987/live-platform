@@ -1,15 +1,29 @@
+/* eslint-disable react-refresh/only-export-components -- 本文件同时导出常量（RECORD_MODES/TRANSCODE_PRESETS）供多组件复用，非纯组件模块 */
 // 通用可复用组件
+import type { ReactNode } from 'react';
 import { TimePicker, Select } from 'antd';
 import { VideoCameraOutlined, FileImageOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
+import dayjs, { Dayjs } from 'dayjs';
+
+export interface MediaFile {
+  path?: string;
+  name: string;
+  [k: string]: unknown;
+}
+export interface MediaPickerData {
+  videos?: MediaFile[];
+  images?: MediaFile[];
+}
+type MediaFilter = 'video' | 'image' | 'all';
+type MediaOption = { value?: string; labelText: string; label: ReactNode; data: MediaFile };
 
 // ============ 时间选择器（HH:MM:SS）============
 // value 是 "HH:MM:SS" 字符串，内部转 dayjs 操作
-export function TimePickerSS({ value, onChange }: any) {
+export function TimePickerSS({ value, onChange }: { value?: string | null; onChange?: (v: string | null) => void }) {
   return (
     <TimePicker
       value={value ? dayjs(value, 'HH:mm:ss') : null}
-      onChange={(t) => onChange(t ? t.format('HH:mm:ss') : null)}
+      onChange={(t) => onChange?.(t ? t.format('HH:mm:ss') : null)}
       format="HH:mm:ss"
       allowClear
       style={{ width: '100%' }}
@@ -21,18 +35,18 @@ export function TimePickerSS({ value, onChange }: any) {
 // ============ 媒体选择器（从素材库选文件）============
 // mediaData: { videos: [], images: [] }
 // filter: 'video' | 'image' | 'all'
-export function MediaPicker({ value, onChange, mediaData, filter = 'all', placeholder = '选择素材' }: any) {
-  let options: any[] = [];
+export function MediaPicker({ value, onChange, mediaData, filter = 'all', placeholder = '选择素材' }: { value?: string; onChange?: (v: string | undefined) => void; mediaData?: MediaPickerData; filter?: MediaFilter; placeholder?: string }) {
+  let options: MediaOption[] = [];
   if (filter === 'video' || filter === 'all') {
-    options = [...options, ...(mediaData?.videos || []).map((f: any) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><VideoCameraOutlined />{f.name}</span>, data: f }))];
+    options = [...options, ...(mediaData?.videos || []).map((f: MediaFile) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><VideoCameraOutlined />{f.name}</span>, data: f }))];
   }
   if (filter === 'image' || filter === 'all') {
-    options = [...options, ...(mediaData?.images || []).map((f: any) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FileImageOutlined />{f.name}</span>, data: f }))];
+    options = [...options, ...(mediaData?.images || []).map((f: MediaFile) => ({ value: f.path, labelText: f.name, label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><FileImageOutlined />{f.name}</span>, data: f }))];
   }
   return (
     <Select
       value={value}
-      onChange={onChange}
+      onChange={(v) => onChange?.(v)}
       placeholder={placeholder}
       options={options}
       showSearch
@@ -45,9 +59,9 @@ export function MediaPicker({ value, onChange, mediaData, filter = 'all', placeh
 
 // ============ Cron 时间选择器（简化版，按天/周选时间）============
 // 把 cron 的 "0 HH * * *" 转成可视化的 时间+周期 选择
-export function CronTimePicker({ value, onChange }: any) {
+export function CronTimePicker({ value, onChange }: { value?: string | null; onChange?: (v: string | null) => void }) {
   // 解析现有 cron 值
-  let timeVal: any = null;
+  let timeVal: Dayjs | null = null;
   let period = 'daily';
   if (value) {
     const parts = value.split(/\s+/);
@@ -62,9 +76,9 @@ export function CronTimePicker({ value, onChange }: any) {
       <TimePicker
         value={timeVal}
         onChange={(t) => {
-          if (!t) return onChange(null);
+          if (!t) return onChange?.(null);
           const cron = `${t.minute()} ${t.hour()} * * ${period === 'weekly' ? '1' : '*'}`;
-          onChange(cron);
+          onChange?.(cron);
         }}
         format="HH:mm"
         placeholder="时间"
@@ -77,7 +91,7 @@ export function CronTimePicker({ value, onChange }: any) {
           period = p;
           if (timeVal) {
             const cron = `${timeVal.minute()} ${timeVal.hour()} * * ${p === 'weekly' ? '1' : '*'}`;
-            onChange(cron);
+            onChange?.(cron);
           }
         }}
         options={[{ value: 'daily', label: '每天' }, { value: 'weekly', label: '每周' }]}

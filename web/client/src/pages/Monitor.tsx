@@ -4,6 +4,7 @@ import { Button, Segmented, Tag, Tooltip, Typography, message } from 'antd';
 import { VideoCameraOutlined, EnterOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import api from '../api';
 import { useRoomStore } from '../stores/roomStore';
+import type { Room, ApiError } from '../types';
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
 
 const { Title, Text } = Typography;
@@ -15,8 +16,8 @@ const STATUS_META: Record<string, { label: string; color: string; dot: string }>
   ended: { label: '已结束', color: 'error', dot: 'ended' },
 };
 
-function playReq(r: any) {
-  return { app: r.app || 'live', stream: r.stream, proto: 'http-flv' as const };
+function playReq(r: Room) {
+  return { app: r.app || 'live', stream: r.stream ?? '', proto: 'http-flv' as const };
 }
 
 export default function Monitor() {
@@ -41,13 +42,14 @@ export default function Monitor() {
   );
   const liveCount = rooms.filter((r) => r.status === 'live').length;
 
-  const start = async (r: any) => {
+  const start = async (r: Room) => {
     try {
       await api.rooms.start(r.id);
       message.success(`已下发开播指令：${r.name}`);
       setRooms(rooms.map((x) => (x.id === r.id ? { ...x, status: 'ready' } : x)));
-    } catch (e: any) {
-      message.error(e?.response?.data?.error || '开播失败');
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err?.response?.data?.error || '开播失败');
     }
   };
 
@@ -61,14 +63,14 @@ export default function Monitor() {
         <div style={{ flex: 1 }} />
         <Segmented
           value={filter}
-          onChange={(v) => setFilter(v as any)}
+          onChange={(v) => setFilter(v as 'all' | 'live')}
           options={[
             { label: `全部 (${rooms.length})`, value: 'all' },
             { label: `仅直播中 (${liveCount})`, value: 'live' },
           ]}
         />
         <Tooltip title="刷新状态">
-          <Button icon={<ReloadOutlined />} onClick={() => api.rooms.list().then((d: any) => setRooms(d)).catch(() => {})} />
+          <Button icon={<ReloadOutlined />} onClick={() => api.rooms.list().then((d) => setRooms(d.data)).catch(() => {})} />
         </Tooltip>
       </div>
 

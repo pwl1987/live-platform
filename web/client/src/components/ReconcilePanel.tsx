@@ -4,22 +4,56 @@ import {
 } from 'antd';
 import { SyncOutlined } from '@ant-design/icons';
 import api from '../api';
+import type { ApiError } from '../types';
 
 const { Text } = Typography;
 
+interface ZlmReport {
+  expected?: number;
+  reattached?: number;
+  missing?: Array<{ key?: string; kind?: string; note?: string }>;
+  orphan?: Array<{ key?: string; kind?: string; readers?: number }>;
+  orphanKilled?: string[];
+}
+interface FfmpegReport {
+  declared?: number;
+  redispatched?: number;
+  orphan?: Array<{ id?: string; type?: string; note?: string; roomId?: string }>;
+  adopted?: Array<{ id?: string; type?: string; roomId?: string }>;
+  orphanKilled?: string[];
+}
+interface RecordsReport {
+  ensured?: number;
+  stopped?: number;
+  failures?: Array<{ stream?: string; error?: string }>;
+}
 interface Report {
   timestamp: string;
   intervalMs: number;
   aggressive: boolean;
-  zlm: any;
-  ffmpeg: any;
-  records: any;
+  zlm?: ZlmReport;
+  ffmpeg?: FfmpegReport;
+  records?: RecordsReport;
+}
+interface ReconcilePanelProps {
+  roomId?: string;
+  stream?: string;
+  compact?: boolean;
+}
+interface RealState {
+  color: string;
+  label: string;
+}
+interface Issue {
+  t: string;
+  d: string;
+  c: string;
 }
 
 // 对账 / 自愈面板（Story 4.2 报告 + 4.3 adopt-not-kill）
 // - 不传 roomId/stream：展示全局双轴对账摘要
 // - 传入 roomId/stream：聚焦该房间的真实态（声明流缺失/孤儿/adopt）与漂移明细
-export default function ReconcilePanel({ roomId, stream, compact }: any) {
+export default function ReconcilePanel({ roomId, stream, compact }: ReconcilePanelProps) {
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(false);
   const [triggering, setTriggering] = useState(false);
@@ -29,10 +63,11 @@ export default function ReconcilePanel({ roomId, stream, compact }: any) {
     setLoading(true);
     setError(null);
     try {
-      const r: any = await api.reconcile.get();
-      setReport(r);
-    } catch (e: any) {
-      setError(e?.response?.data?.error || '获取对账报告失败');
+      const r = await api.reconcile.get();
+      setReport(r.data);
+    } catch (e) {
+      const err = e as ApiError;
+      setError(err.response?.data?.error || '获取对账报告失败');
     } finally {
       setLoading(false);
     }
@@ -49,8 +84,9 @@ export default function ReconcilePanel({ roomId, stream, compact }: any) {
     try {
       await api.reconcile.trigger();
       await fetchReport();
-    } catch (e: any) {
-      setError(e?.response?.data?.error || '手动对账触发失败');
+    } catch (e) {
+      const err = e as ApiError;
+      setError(err.response?.data?.error || '手动对账触发失败');
     } finally {
       setTriggering(false);
     }
@@ -63,20 +99,20 @@ export default function ReconcilePanel({ roomId, stream, compact }: any) {
     return <Card className="lp-content-card"><Empty description={error || '暂无对账数据'} /></Card>;
   }
 
-  const z = report.zlm || {};
-  const f = report.ffmpeg || {};
-  const rec = report.records || {};
+  const z: ZlmReport = report.zlm || {};
+  const f: FfmpegReport = report.ffmpeg || {};
+  const rec: RecordsReport = report.records || {};
 
   // 聚焦房间的真实态计算
   const key = stream ? `live/${stream}` : null;
   const keyTc = stream ? `live/${stream}_tc` : null;
-  const matchKey = (k: string) => k === key || k === keyTc;
-  const zlmMissing = (z.missing || []).filter((m: any) => key && matchKey(m.key));
-  const zlmOrphan = (z.orphan || []).filter((m: any) => key && matchKey(m.key));
-  const ffOrphan = (f.orphan || []).filter((m: any) => m.roomId === roomId);
-  const ffAdopted = (f.adopted || []).filter((m: any) => m.roomId === roomId);
+  const matchKey = (k?: string) => k === key || k === keyTc;
+  const zlmMissing = (z.missing || []).filter((m) => key && matchKey(m.key));
+  const zlmOrphan = (z.orphan || []).filter((m) => key && matchKey(m.key));
+  const ffOrphan = (f.orphan || []).filter((m) => m.roomId === roomId);
+  const ffAdopted = (f.adopted || []).filter((m) => m.roomId === roomId);
 
-  let realState: any = null;
+  let realState: RealState | null = null;
   if (key) {
     if (zlmMissing.length > 0) realState = { color: 'red', label: '真实态异常：声明流缺失' };
     else if (ffAdopted.length > 0) realState = { color: 'orange', label: '真实态：已自动恢复' };
@@ -84,7 +120,7 @@ export default function ReconcilePanel({ roomId, stream, compact }: any) {
     else realState = { color: 'green', label: '真实态：一致' };
   }
 
-  const cnt = (v: any) => (Array.isArray(v) ? v.length : (v ?? 0));
+  const cnt = (v: unknown): number => (Array.isArray(v) ? v.length : (typeof v === 'number' ? v : 0));
 
   const stat = (label: string, value: number, danger = false, ok = false) => (
     <Tag color={value > 0 ? (danger ? 'red' : ok ? 'green' : 'gold') : 'default'} style={{ margin: 2 }}>
@@ -92,14 +128,14 @@ export default function ReconcilePanel({ roomId, stream, compact }: any) {
     </Tag>
   );
 
-  const issues: any[] = [
-    ...zlmMissing.map((m: any) => ({ t: 'ZLM 缺失', d: `${m.key}（${m.kind}）${m.note ? ' · ' + m.note : ''}`, c: 'red' })),
-    ...zlmOrphan.map((m: any) => ({ t: 'ZLM 孤儿', d: `${m.key}（${m.kind}，${m.readers ?? 0} 观众）`, c: 'gold' })),
-    ...ffAdopted.map((m: any) => ({ t: 'ffmpeg 已采纳', d: `${m.id}（${m.type}）`, c: 'green' })),
-    ...ffOrphan.map((m: any) => ({ t: 'ffmpeg 孤儿', d: `${m.id}（${m.type}）${m.note ? ' · ' + m.note : ''}`, c: 'gold' })),
+  const issues: Issue[] = [
+    ...zlmMissing.map((m) => ({ t: 'ZLM 缺失', d: `${m.key}（${m.kind}）${m.note ? ' · ' + m.note : ''}`, c: 'red' })),
+    ...zlmOrphan.map((m) => ({ t: 'ZLM 孤儿', d: `${m.key}（${m.kind}，${m.readers ?? 0} 观众）`, c: 'gold' })),
+    ...ffAdopted.map((m) => ({ t: 'ffmpeg 已采纳', d: `${m.id}（${m.type}）`, c: 'green' })),
+    ...ffOrphan.map((m) => ({ t: 'ffmpeg 孤儿', d: `${m.id}（${m.type}）${m.note ? ' · ' + m.note : ''}`, c: 'gold' })),
   ];
   if (rec.failures && rec.failures.length) {
-    rec.failures.forEach((x: any) => issues.push({ t: '录制失败', d: `${x.stream}：${x.error}`, c: 'red' }));
+    rec.failures.forEach((x) => issues.push({ t: '录制失败', d: `${x.stream}：${x.error}`, c: 'red' }));
   }
   if (f.orphanKilled && f.orphanKilled.length) {
     f.orphanKilled.forEach((id: string) => issues.push({ t: 'ffmpeg 已清理', d: id, c: 'red' }));

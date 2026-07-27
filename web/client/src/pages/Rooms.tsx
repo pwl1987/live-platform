@@ -9,18 +9,19 @@ import {
 import { ColumnsType } from 'antd/es/table';
 import api from '../api';
 import { useRoomStore } from '../stores/roomStore';
+import type { Room, ApiError } from '../types';
 
-interface Room {
-  id: string;
-  name: string;
-  stream: string;
-  app?: string;
-  status: string;
-  note?: string;
-  fillerPath?: string | null;
-  autoStart?: boolean;
-  schedule?: string | null;
-  [k: string]: any;
+interface BatchResult {
+  total: number;
+  summary: { pass: number; warn: number; fail: number; error: number };
+  results: BatchResultItem[];
+}
+interface BatchResultItem {
+  roomId: string;
+  roomName: string;
+  overall: string;
+  score: number;
+  checkedAt?: string;
 }
 
 interface RoomInput {
@@ -60,7 +61,7 @@ export default function Rooms() {
   // 批量信号质检（Epic 5 深化）
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchLoading, setBatchLoading] = useState(false);
-  const [batchResult, setBatchResult] = useState<any>(null);
+  const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchDone, setBatchDone] = useState(0);
 
@@ -75,15 +76,17 @@ export default function Rooms() {
   const load = async (p = 1, ps = 10) => {
     setLoading(true);
     try {
-      const data: any = await api.rooms.list({ page: p, limit: ps });
-      const items: Room[] = data.items ?? data; // 兼容分页信封与全量数组两种返回
+      const data = await api.rooms.list({ page: p, limit: ps });
+      const d = data.data;
+      const items: Room[] = d.items ?? d; // 兼容分页信封与全量数组两种返回
       setRooms(items);
-      setPage(data.page ?? p);
-      setPageSize(data.limit ?? ps);
-      setTotal(data.total ?? items.length);
-      setLiveCount(data.live ?? items.filter((r: Room) => r.status === 'live').length);
-    } catch (e: any) {
-      message.error(`加载房间失败：${e?.message || '未知错误'}`);
+      setPage(d.page ?? p);
+      setPageSize(d.limit ?? ps);
+      setTotal(d.total ?? items.length);
+      setLiveCount(d.live ?? items.filter((r: Room) => r.status === 'live').length);
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(`加载房间失败：${err.message || '未知错误'}`);
     } finally {
       setLoading(false);
     }
@@ -91,7 +94,7 @@ export default function Rooms() {
 
   useEffect(() => {
     void load(1, 10);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 仅挂载时初始加载一页
 
   const openCreate = () => {
     setEditing(null);
@@ -122,10 +125,11 @@ export default function Rooms() {
   const runBatch = async () => {
     setBatchOpen(true); setBatchLoading(true); setBatchError(null); setBatchResult(null); setBatchDone(0);
     try {
-      const r: any = await api.rooms.quality.batch();
-      setBatchResult(r);
-    } catch (e: any) {
-      setBatchError(e.response?.data?.error || '批量质检失败');
+      const r = await api.rooms.quality.batch();
+      setBatchResult(r.data);
+    } catch (e) {
+      const err = e as ApiError;
+      setBatchError(err.response?.data?.error || '批量质检失败');
     } finally {
       setBatchLoading(false); setBatchDone(0);
     }
@@ -144,15 +148,16 @@ export default function Rooms() {
         schedule: v.schedule || null,
       };
       if (editing) {
-        const updated = await api.rooms.update(editing.id, payload);
+        const updated = (await api.rooms.update(editing.id, payload)).data;
         setRooms(rooms.map((r) => (r.id === editing.id ? updated : r)));
       } else {
         await api.rooms.add(payload);
         void load(1, pageSize); // 新建后回到第一页，确保新房间可见
       }
       setModalOpen(false);
-    } catch (e: any) {
-      message.error(`保存失败：${e?.response?.data?.error || e?.message || '未知错误'}`);
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(`保存失败：${err.response?.data?.error || err.message || '未知错误'}`);
     } finally {
       setSaving(false);
     }
@@ -199,7 +204,7 @@ export default function Rooms() {
       key: 'features',
       render: (_, r) =>
         Object.keys(FEATURE_LABELS)
-          .filter((k) => (r as any)[k])
+          .filter((k) => r[k])
           .map((k) => (
             <Tag key={k} bordered={false} style={{ background: 'var(--lp-primary-light)', color: 'var(--lp-primary)', marginBottom: 2 }}>
               {FEATURE_LABELS[k]}
@@ -349,7 +354,7 @@ export default function Rooms() {
                 },
                 {
                   title: '操作', width: 72,
-                  render: (_: any, r: any) => <Button type="link" size="small" onClick={() => { setBatchOpen(false); navigate(`/rooms/${r.roomId}?quality=1`); }}>查看</Button>,
+                  render: (_val: unknown, r: BatchResultItem) => <Button type="link" size="small" onClick={() => { setBatchOpen(false); navigate(`/rooms/${r.roomId}?quality=1`); }}>查看</Button>,
                 },
               ]}
             />

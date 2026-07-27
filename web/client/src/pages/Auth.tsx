@@ -3,22 +3,34 @@ import { Card, Form, Select, Button, Tag, Space, App, Divider, Input, Alert } fr
 import { SaveOutlined, ReloadOutlined, SafetyOutlined } from '@ant-design/icons';
 import api from '../api';
 
+// 鉴权配置（异构对象，常用字段显式声明，其余走索引签名）
+interface AuthConfig {
+  publishAuthMode: string;
+  publishIps?: string[];
+  wangsuNodes?: string[];
+  tokens?: string[];
+  playAuthMode: string;
+  playIps?: string[];
+  [k: string]: unknown;
+}
+
 export default function Auth() {
   const { message } = App.useApp();
-  const [cfg, setCfg] = useState<any>(null);
+  const [cfg, setCfg] = useState<AuthConfig | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = async () => { try { setCfg(await api.auth.get()); } catch { /* 忽略加载失败 */ } };
+  const load = async () => { try { setCfg((await api.auth.get()).data); } catch { /* 忽略加载失败 */ } };
   useEffect(() => { load(); }, []);
 
   const save = async () => {
+    if (!cfg) return;
     setSaving(true);
     try { await api.auth.update(cfg); message.success('鉴权配置已保存，立即生效'); load(); }
     catch { message.error('保存失败'); }
     finally { setSaving(false); }
   };
   if (!cfg) return null;
-  const set = (k: string, v: any) => setCfg({ ...cfg, [k]: v });
+  const set = (k: string, v: unknown) => setCfg({ ...cfg, [k]: v });
 
   return (
     <div style={{ maxWidth: 800, margin: '0 auto' }}>

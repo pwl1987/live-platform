@@ -60,7 +60,7 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
     }
     if (playerRef.current) {
       try {
-        (playerRef.current as any).destroy();
+        playerRef.current?.destroy();
       } catch {
         /* noop */
       }
@@ -100,7 +100,6 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
       }, delay);
       return next;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const connect = useCallback(async () => {

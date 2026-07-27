@@ -1,7 +1,8 @@
 // API 封装（四状态机 + 角标 + EPG）
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 const http = axios.create({ baseURL: '/api', withCredentials: true, timeout: 15000 });
-http.interceptors.response.use((res) => res.data, (err) => {
+// 响应拦截器：401 跳登录；不解包 res.data（返回完整 AxiosResponse，调用方按需取 .data，类型即 any）
+http.interceptors.response.use((res) => res, (err) => {
   if (err.response?.status === 401 && !err.config?.url?.includes('/me')) window.location.hash = '#/login';
   return Promise.reject(err);
 });
@@ -11,19 +12,19 @@ let csrfToken: string | null = null;
 async function ensureCsrf(): Promise<void> {
   if (csrfToken) return;
   try {
-    const r = await http.get('/csrf-token');
-    csrfToken = (r as any)?.token ?? null;
+    const r = await http.get<{ token?: string }>('/csrf-token');
+    csrfToken = r.data?.token ?? null;
   } catch {
     csrfToken = null;
   }
 }
-http.interceptors.request.use(async (config: any) => {
+http.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   const method = (config.method || 'get').toLowerCase();
   if (['post', 'put', 'patch', 'delete'].includes(method)) {
     const url = config.url || '';
     if (!url.includes('/login') && !url.includes('/csrf-token')) {
       await ensureCsrf();
-      if (csrfToken) config.headers = { ...(config.headers as any), 'x-csrf-token': csrfToken } as any;
+      if (csrfToken) config.headers.set('x-csrf-token', csrfToken);
     }
   }
   return config;
@@ -37,7 +38,7 @@ export const api = {
   dashboard: () => http.get('/dashboard'),
   health: () => http.get('/health'),
   streams: () => http.get('/streams'),
-  auth: { get: () => http.get('/auth'), update: (d: any) => http.put('/auth', d), changePassword: (newPwd: string) => http.post('/change-password', { newPassword: newPwd }) },
+  auth: { get: () => http.get('/auth'), update: (d: object) => http.put('/auth', d), changePassword: (newPwd: string) => http.post('/change-password', { newPassword: newPwd }) },
   // 两步验证（2FA）
   twoFactor: {
     status: () => http.get('/2fa/status'),
@@ -48,7 +49,7 @@ export const api = {
   },
   // 审计日志（F-08）
   audit: {
-    list: (params: any = {}) => http.get('/audit', { params }),
+    list: (params: object = {}) => http.get('/audit', { params }),
     clear: (before?: string) => http.post('/audit/clear', { before }),
   },
   urls: (a: string, s: string, t?: string) => http.get('/urls', { params: { app: a, stream: s, token: t } }),
@@ -62,8 +63,8 @@ export const api = {
   // 房间
   rooms: {
     list: (params?: { page?: number; limit?: number }) => http.get('/rooms', { params }), get: (id: string) => http.get(`/rooms/${id}`),
-    add: (d: any) => http.post('/rooms', d), update: (id: string, d: any) => http.put(`/rooms/${id}`, d), remove: (id: string) => http.delete(`/rooms/${id}`),
-    setFeature: (id: string, f: string, c: any) => http.post(`/rooms/${id}/${f}`, c),
+    add: (d: object) => http.post('/rooms', d), update: (id: string, d: object) => http.put(`/rooms/${id}`, d), remove: (id: string) => http.delete(`/rooms/${id}`),
+    setFeature: (id: string, f: string, c: object) => http.post(`/rooms/${id}/${f}`, c),
     ready: (id: string) => http.post(`/rooms/${id}/ready`),
     start: (id: string) => http.post(`/rooms/${id}/start`),
     stop: (id: string) => http.post(`/rooms/${id}/stop`),
@@ -80,13 +81,13 @@ export const api = {
   },
   // 角标库
   overlays: {
-    list: () => http.get('/overlays'), add: (d: any) => http.post('/overlays', d),
-    update: (id: string, d: any) => http.put(`/overlays/${id}`, d), remove: (id: string) => http.delete(`/overlays/${id}`),
+    list: () => http.get('/overlays'), add: (d: object) => http.post('/overlays', d),
+    update: (id: string, d: object) => http.put(`/overlays/${id}`, d), remove: (id: string) => http.delete(`/overlays/${id}`),
   },
   // EPG
   epg: {
     get: (roomId: string) => http.get(`/epg/${roomId}`),
-    set: (roomId: string, d: any) => http.post(`/epg/${roomId}`, d),
+    set: (roomId: string, d: object) => http.post(`/epg/${roomId}`, d),
     current: (roomId: string) => http.get(`/epg/${roomId}/current`),
   },
   // 延时播出
@@ -97,13 +98,13 @@ export const api = {
   },
   // 音频处理
   audio: {
-    start: (id: string, cfg: any) => http.post(`/rooms/${id}/audio/start`, cfg),
+    start: (id: string, cfg: object) => http.post(`/rooms/${id}/audio/start`, cfg),
     stop: (id: string) => http.post(`/rooms/${id}/audio/stop`),
     monitorUrl: (id: string) => `/api/rooms/${id}/audio/monitor`,
   },
   // 紧急切播
   switcher: {
-    start: (id: string, cfg: any) => http.post(`/rooms/${id}/switcher/start`, cfg),
+    start: (id: string, cfg: object) => http.post(`/rooms/${id}/switcher/start`, cfg),
     stop: (id: string) => http.post(`/rooms/${id}/switcher/stop`),
     cut: (id: string, target: number) => http.post(`/rooms/${id}/switcher/cut`, { target }),
     state: (id: string) => http.get(`/rooms/${id}/switcher/state`),

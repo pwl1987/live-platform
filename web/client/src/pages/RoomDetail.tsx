@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps, Progress } from 'antd';
+import { ColumnsType } from 'antd/es/table';
 import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined, CopyOutlined, ApiOutlined, GlobalOutlined, SwapOutlined, SaveOutlined, SettingOutlined, SoundOutlined, RetweetOutlined, TagOutlined, CalendarOutlined, ScheduleOutlined, VideoCameraOutlined, DesktopOutlined, AlertOutlined, FieldTimeOutlined, ScanOutlined } from '@ant-design/icons';
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
@@ -9,8 +11,47 @@ import { useConfigStore, resolvePlayBase } from '../stores/configStore';
 import { useRoomStore } from '../stores/roomStore';
 import ReconcilePanel from '../components/ReconcilePanel';
 import { buildSourceConfig } from '../lib/sourceConfig';
+import type { ApiError } from '../types';
 
-const STATUS_META: any = {
+interface MediaItem { name: string; path?: string; size?: number; [k: string]: unknown; }
+interface MediaData { videos?: MediaItem[]; images?: MediaItem[]; overlays?: MediaItem[]; }
+interface RoomOverlay { id: string; type: string; name: string; config?: unknown; }
+interface CheckResult { valid?: boolean; error?: string; info?: { video?: { width?: number; height?: number } } }
+interface QualityCheckItem { status?: string; label?: string; message?: string; detail?: Record<string, unknown> }
+interface QualityReport { overall?: string; score?: number; checkedAt?: string; url?: string; checks?: QualityCheckItem[] }
+interface QualityItem { score?: number }
+interface RoomSource {
+  mode?: string; type?: string; url?: string; urls?: string[];
+  autoRetry?: boolean;
+  failover?: { enabled?: boolean; strategy?: string; autoRevert?: boolean };
+  usingBackup?: boolean;
+}
+interface RoomFiller { type?: string; file?: string; text?: string }
+interface RoomInsert { adFile?: string; mode?: string; schedule?: string; active?: boolean }
+interface RoomForward { id?: string; name?: string; schema?: string; url: string; useTranscode?: boolean }
+interface RoomRecord { mode?: string; rename?: string; useTranscode?: boolean; startCron?: string; stopCron?: string }
+interface RoomTranscode {
+  active?: boolean; codec?: string; profile?: string; resolution?: string;
+  vbitrate?: number; fps?: number; gop?: number; acodec?: string; ar?: number;
+  preset?: string; customArgs?: string;
+}
+interface RoomDelay { delaySec?: number; active?: boolean; hlsTime?: number; listSize?: number }
+interface RoomAudioConfig { mode?: string; I?: number }
+interface RoomAudio { active?: boolean; config?: RoomAudioConfig }
+interface RoomSwitcher { mainUrl?: string; backupUrl?: string; slateText?: string; autoFailover?: boolean; current?: number | null }
+interface RoomEpgProgram { id?: string | number; startTime?: string; endTime?: string; name?: string; file?: string }
+interface RoomEpg { programs?: RoomEpgProgram[]; loop?: string; [k: string]: unknown }
+// 房间文档为后端定义的异构载荷，前端无逐字段类型契约；用可选字段 + 索引签名覆盖动态部分
+interface RoomView {
+  id: string; name: string; status: string; app?: string; stream?: string;
+  source?: RoomSource; filler?: RoomFiller; insert?: RoomInsert; overlays?: RoomOverlay[];
+  forwards?: RoomForward[]; record?: RoomRecord; transcode?: RoomTranscode;
+  delay?: RoomDelay; audio?: RoomAudio; switcher?: RoomSwitcher; epg?: RoomEpg;
+  schedule?: unknown; liveStartedAt?: string | number;
+  [k: string]: unknown;
+}
+
+const STATUS_META: Record<string, { label: string; color: string; dot: string; text: string; desc: string }> = {
   pending: { label: '未开始', color: 'default', dot: 'pending', text: 'var(--lp-text-secondary)', desc: '房间已创建，等待配置就绪' },
   ready:   { label: '预直播', color: 'processing', dot: 'ready', text: 'var(--lp-primary)', desc: '已就绪，正在推送垫片预告，观众可拉流' },
   live:    { label: '直播中', color: 'success', dot: 'live', text: 'var(--lp-success)', desc: '正式直播中' },
@@ -25,11 +66,11 @@ export default function RoomDetail() {
   // Tab 深链（UX-DR-06）：当前 tab 由 URL ?tab= 决定，刷新/分享可定位
   const activeTab = searchParams.get('tab') || 'overview';
   // 房间状态收口到 roomStore（AD-17-P3）：页面级状态不再用 prop 透传，轮询用 applyRoomPatch 跳过编辑中字段
-  const room = useRoomStore((s) => s.current);
+  const room = useRoomStore((s) => s.current) as RoomView | null;
   const setRoom = useRoomStore((s) => s.setCurrent);
   const applyRoomPatch = useRoomStore((s) => s.applyRoomPatch);
-  const [media, setMedia] = useState<any>({});
-  const [overlayList, setOverlayList] = useState<any[]>([]);
+  const [media, setMedia] = useState<MediaData>({});
+  const [overlayList, setOverlayList] = useState<RoomOverlay[]>([]);
   const [loading, setLoading] = useState(false);
 
   const load = async (full = false) => {
@@ -37,35 +78,39 @@ export default function RoomDetail() {
     try {
       // 首次加载：拉全部数据；轮询只刷新房间状态（避免重复请求 + 避免偶发失败跳转）
       if (full) {
-        const [r, m, o]: any = await Promise.all([api.rooms.get(id!), api.media.list('all'), api.overlays.list()]);
-        setRoom(r); setMedia(m); setOverlayList(o);
+        const [rr, mm, oo] = await Promise.all([api.rooms.get(id!), api.media.list('all'), api.overlays.list()]);
+        setRoom(rr.data); setMedia(mm.data); setOverlayList(oo.data);
       } else {
-        const r: any = await api.rooms.get(id!);
-        applyRoomPatch(r); // 轮询增量合并，跳过正在编辑的字段（修复 F-06 轮询覆盖输入）
+        const r = await api.rooms.get(id!);
+        applyRoomPatch(r.data); // 轮询增量合并，跳过正在编辑的字段（修复 F-06 轮询覆盖输入）
       }
-    } catch (e: any) {
+    } catch (e) {
+      const err = e as ApiError;
       // 仅在房间确实不存在（404）时跳转，其他错误（如网络抖动）不跳转
-      if (e.response?.status === 404) { message.error('房间不存在'); navigate('/rooms'); }
+      if (err.response?.status === 404) { message.error('房间不存在'); navigate('/rooms'); }
     } finally { setLoading(false); }
   };
   useEffect(() => {
     load(true);  // 首次完整加载
     const t = setInterval(() => load(false), 5000);  // 轮询只刷房间
     return () => clearInterval(t);
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps -- load 为数据获取回调，依赖 id 触发，故意不重复加入
 
   if (loading || !room) return <div style={{ textAlign: 'center', padding: 60 }}><Spin /></div>;
   const sm = STATUS_META[room.status] || STATUS_META.pending;  // 兜底防 undefined
 
   const act = async (fn: string) => {
     try {
-      const actions: any = { ready: api.rooms.ready, start: api.rooms.start, stop: api.rooms.stop, reset: api.rooms.reset };
+      const actions: Record<string, (roomId: string) => Promise<unknown>> = { ready: api.rooms.ready, start: api.rooms.start, stop: api.rooms.stop, reset: api.rooms.reset };
       await actions[fn](id!);
       message.success('操作成功'); load();
     }
-    catch (e: any) { message.error(e.response?.data?.error || '操作失败'); }
+    catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '操作失败');
+    }
   };
-  const saveFeature = async (f: string, c: any) => { await api.rooms.setFeature(id!, f, c); message.success('已保存'); load(); };
+  const saveFeature = async (f: string, c: object) => { await api.rooms.setFeature(id!, f, c); message.success('已保存'); load(); };
 
   return (
     <div>
@@ -88,7 +133,7 @@ export default function RoomDetail() {
 
       <Tabs activeKey={activeTab} onChange={(key) => setSearchParams({ tab: key }, { replace: true })} items={[
         { key: 'overview', label: '概览', children: <OverviewTab room={room} onAct={act} onSave={saveFeature} /> },
-        { key: 'source', label: '内容源', children: <SourceTab room={room} media={media} onSave={saveFeature} /> },
+        { key: 'source', label: '内容源', children: <SourceTab room={room} onSave={saveFeature} /> },
         { key: 'filler', label: '垫片', children: <FillerTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'insert', label: '插播', children: <InsertTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'epg', label: '编排播出', children: <EpgTab roomId={room.id} /> },
@@ -106,7 +151,7 @@ export default function RoomDetail() {
 }
 
 // ============ 概览：状态按钮 + 播放器 + 定时 ============
-function OverviewTab({ room, onAct, onSave }: any) {
+function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: string) => void; onSave: (f: string, c: object) => void }) {
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
   const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
@@ -121,11 +166,11 @@ function OverviewTab({ room, onAct, onSave }: any) {
   // 信号质检（Story 5-1 / FR-F-11）+ SSE 实时进度（Epic 5 深化）
   const [qOpen, setQOpen] = useState(false);
   const [qLoading, setQLoading] = useState(false);
-  const [qReport, setQReport] = useState<any>(null);
+  const [qReport, setQReport] = useState<QualityReport | null>(null);
   const [qError, setQError] = useState<string | null>(null);
   const [qStage, setQStage] = useState('');
   const [qPercent, setQPercent] = useState(0);
-  const [qHistory, setQHistory] = useState<any[]>([]);
+  const [qHistory, setQHistory] = useState<QualityItem[]>([]);
   const qEsRef = useRef<EventSource | null>(null);
   const qDoneRef = useRef(false);
   const closeQualityStream = () => { try { qEsRef.current?.close(); } catch { /* noop */ } qEsRef.current = null; };
@@ -160,8 +205,8 @@ function OverviewTab({ room, onAct, onSave }: any) {
       qualityAutoRef.current = true;
       runQuality();
     }
-  }, []);
-  const sm = STATUS_META[room.status] || STATUS_META.pending;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 仅挂载时按需触发一次质量巡检，qualitySP/runQuality 身份稳定
+  const localSm = STATUS_META[room.status] || STATUS_META.pending;
   const liveDuration = room.liveStartedAt ? Math.floor((Date.now() - new Date(room.liveStartedAt).getTime()) / 1000) : 0;
 
   // 功能状态网格
@@ -184,12 +229,12 @@ function OverviewTab({ room, onAct, onSave }: any) {
       <div className="lp-control-bar">
         <div className="lp-control-bar__status">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className={`lp-status-dot ${sm.dot}`} style={{ width: 10, height: 10 }} />
-            <span style={{ fontWeight: 600 }}>{sm.label}</span>
+            <span className={`lp-status-dot ${localSm.dot}`} style={{ width: 10, height: 10 }} />
+            <span style={{ fontWeight: 600 }}>{localSm.label}</span>
           </span>
           <span className="sub">
             {room.app || 'live'}/{room.stream}
-            {room.status === 'live' ? ` · 已播出 ${Math.floor(liveDuration / 60)}分${liveDuration % 60}秒` : ` · ${sm.desc}`}
+            {room.status === 'live' ? ` · 已播出 ${Math.floor(liveDuration / 60)}分${liveDuration % 60}秒` : ` · ${localSm.desc}`}
           </span>
         </div>
         <div className="lp-control-bar__spacer" />
@@ -254,8 +299,8 @@ function OverviewTab({ room, onAct, onSave }: any) {
           <Card className="lp-content-card" style={{ height: '100%' }} styles={{ body: { padding: 24 } }}>
             {/* 状态指示 */}
             <div style={{ textAlign: 'center', marginBottom: 24 }}>
-              <span className={`lp-status-dot ${sm.dot}`} style={{ width: 14, height: 14, display: 'inline-block', verticalAlign: 'middle' }} />
-              <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 8, color: sm.text }}>{sm.label}</span>
+              <span className={`lp-status-dot ${localSm.dot}`} style={{ width: 14, height: 14, display: 'inline-block', verticalAlign: 'middle' }} />
+              <span style={{ fontSize: 24, fontWeight: 700, marginLeft: 8, color: localSm.text }}>{localSm.label}</span>
               {room.status === 'live' && <div style={{ color: 'var(--lp-text-secondary)', fontSize: 13, marginTop: 4 }}>已播出 {Math.floor(liveDuration/60)}分{liveDuration%60}秒</div>}
             </div>
             {/* 功能状态网格（主控制已上移顶部控制条） */}
@@ -282,9 +327,9 @@ function OverviewTab({ room, onAct, onSave }: any) {
         {/* 右：实时预览 */}
         <Col xs={24} lg={14}>
           <Card title="实时画面预览" className="lp-content-card" styles={{ body: { padding: 0 } }}
-            extra={room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{sm.label}</Tag>}>
+            extra={room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{localSm.label}</Tag>}>
             <div style={{ borderRadius: '0 0 10px 10px', overflow: 'hidden' }}>
-              <UnifiedPlayer request={{ app: 'live', stream: room.stream, proto: 'http-flv' }} />
+              <UnifiedPlayer request={{ app: 'live', stream: room.stream ?? '', proto: 'http-flv' }} />
             </div>
           </Card>
         </Col>
@@ -311,23 +356,23 @@ function OverviewTab({ room, onAct, onSave }: any) {
 }
 
 // ============ 信号质检报告视图（Story 5-1 / FR-F-11）============
-const Q_STATUS_META: any = {
+const Q_STATUS_META: Record<string, { color: string; text: string }> = {
   pass: { color: 'green', text: '通过' },
   warn: { color: 'orange', text: '告警' },
   fail: { color: 'red', text: '不通过' },
   none: { color: 'default', text: '未检测' },
 };
 // 健康分趋势 sparkline（纯 SVG，避免引入 echarts 重包）
-function ScoreTrend({ history }: any) {
+function ScoreTrend({ history }: { history: QualityItem[] }) {
   if (!history || history.length < 2) return null;
   const W = 260, H = 48, pad = 4;
-  const scores = history.map((h: any) => (typeof h.score === 'number' ? h.score : 0));
+  const scores = history.map((h: QualityItem) => (typeof h.score === 'number' ? h.score : 0));
   const min = 0, max = 100;
   const stepX = (W - pad * 2) / Math.max(1, scores.length - 1);
   const pts = scores.map((s: number, i: number) => {
     const x = pad + i * stepX;
     const y = pad + (1 - (s - min) / (max - min)) * (H - pad * 2);
-    return [x, y];
+    return [x, y] as [number, number];
   });
   const line = pts.map((p: number[], i: number) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
   const last = pts[pts.length - 1];
@@ -344,7 +389,7 @@ function ScoreTrend({ history }: any) {
     </div>
   );
 }
-function QualityReportView({ report, history }: any) {
+function QualityReportView({ report, history }: { report: QualityReport; history: QualityItem[] }) {
   const overall = report.overall || 'none';
   return (
     <div>
@@ -359,12 +404,12 @@ function QualityReportView({ report, history }: any) {
       {report.url && <div style={{ marginBottom: 12, fontSize: 12, color: 'var(--lp-text-dim)' }}>探测地址：<code>{report.url}</code></div>}
       <List
         dataSource={report.checks || []}
-        renderItem={(c: any) => (
+        renderItem={(c: QualityCheckItem) => (
           <List.Item style={{ padding: '10px 0', borderBottom: '1px solid var(--lp-card-border)' }}>
             <div style={{ width: '100%' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Space>
-                  <Tag color={Q_STATUS_META[c.status]?.color}>{Q_STATUS_META[c.status]?.text}</Tag>
+                  <Tag color={Q_STATUS_META[c.status || 'none']?.color}>{Q_STATUS_META[c.status || 'none']?.text}</Tag>
                   <strong>{c.label}</strong>
                 </Space>
               </div>
@@ -384,11 +429,11 @@ function QualityReportView({ report, history }: any) {
   );
 }
 
-const FAILOVER_LABELS: any = { auto: 'auto 软切+原生', native: 'native 原生', soft: 'soft 软切' };
+const FAILOVER_LABELS: Record<string, string> = { auto: 'auto 软切+原生', native: 'native 原生', soft: 'soft 软切' };
 const failoverLabel = (s?: string) => FAILOVER_LABELS[s || 'auto'] || 'auto 软切+原生';
 
 // ============ 内容源（双模式 + 检测 + 复制）============
-function SourceTab({ room, onSave }: any) {
+function SourceTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: object) => void }) {
   const { message } = App.useApp();
   const addEditingField = useRoomStore((s) => s.addEditingField);
   const removeEditingField = useRoomStore((s) => s.removeEditingField);
@@ -396,11 +441,11 @@ function SourceTab({ room, onSave }: any) {
   // 编辑 source 时登记字段，轮询合并（applyRoomPatch）跳过，避免覆盖正在输入的内容（AD-17-P3 / F-06）
   useEffect(() => { if (editing) addEditingField('source'); else removeEditingField('source'); }, [editing, addEditingField, removeEditingField]);
   const [form] = Form.useForm();
-  const [checkMap, setCheckMap] = useState<Record<number, any>>({});
+  const [checkMap, setCheckMap] = useState<Record<number, CheckResult>>({});
   const [checkingIdx, setCheckingIdx] = useState<number | null>(null);
   const src = room.source;
   // 多源 failover（FR-15 / 5-1）前端化：从 room.source 派生初始表单值（兼容旧单 url 数据）
-  const initialSrc: any = {
+  const initialSrc: Partial<RoomSource> & { urls: string[]; failover: { enabled: boolean; strategy: string; autoRevert: boolean } } = {
     mode: src?.mode || 'push',
     type: src?.type || 'rtmp',
     autoRetry: src?.autoRetry ?? true,
@@ -472,7 +517,7 @@ function SourceTab({ room, onSave }: any) {
               </Form.Item>
               <Form.Item label="拉流地址（多源热备）" required tooltip="第一项为主源，后续为备源；主源异常自动切换到备源">
                 <Form.List name="urls" rules={[{ validator: async (_, urls) => {
-                  const valid = Array.isArray(urls) && urls.some((u: string) => u && String(u).trim());
+                  const valid = Array.isArray(urls) && urls.some((u) => u && String(u).trim());
                   if (!valid) throw new Error('请至少填写一个拉流地址');
                 } }]}>
                   {(fields, { add, remove }, { errors }) => (
@@ -489,12 +534,12 @@ function SourceTab({ room, onSave }: any) {
                             setCheckingIdx(field.name);
                             try {
                               const res = await api.rooms.checkSource(u);
-                              setCheckMap((m) => ({ ...m, [field.name]: res }));
+                              setCheckMap((m) => ({ ...m, [field.name]: res.data }));
                             } catch {
                               setCheckMap((m) => ({ ...m, [field.name]: { valid: false, error: '检测失败' } }));
                             } finally { setCheckingIdx(null); }
                           }}>检测</Button>
-                          {checkMap[field.name] && <Tag color={checkMap[field.name].valid ? 'green' : 'red'}>{checkMap[field.name].valid ? `有效${checkMap[field.name].info?.video ? ` (${checkMap[field.name].info.video.width}x${checkMap[field.name].info.video.height})` : ''}` : checkMap[field.name].error || '无法连接'}</Tag>}
+                          {(() => { const cm = checkMap[field.name]; return cm && <Tag color={cm.valid ? 'green' : 'red'}>{cm.valid ? `有效${cm.info?.video ? ` (${cm.info.video.width}x${cm.info.video.height})` : ''}` : cm.error || '无法连接'}</Tag>; })()}
                           {fields.length > 1 && <Button size="small" danger type="link" icon={<DeleteOutlined />} onClick={() => remove(field.name)}>删除</Button>}
                         </Space>
                       ))}
@@ -538,7 +583,7 @@ function SourceTab({ room, onSave }: any) {
             <Space>
               <Button type="primary" onClick={async () => {
                 try {
-                  const v: any = await form.validateFields();
+                  const v = await form.validateFields();
                   await onSave('source', buildSourceConfig(v));
                   setEditing(false);
                 } catch { message.error('请填写完整'); }
@@ -553,7 +598,7 @@ function SourceTab({ room, onSave }: any) {
 }
 
 // ============ 垫片 ============
-function FillerTab({ room, media, onSave }: any) {
+function FillerTab({ room, media, onSave }: { room: RoomView; media: MediaData; onSave: (f: string, c: object) => void }) {
   const [editing, setEditing] = useState(!room.filler);
   const [form] = Form.useForm();
   const fl = room.filler;
@@ -586,18 +631,18 @@ function FillerTab({ room, media, onSave }: any) {
 }
 
 // ============ 插播（广告/短片插入）============
-function InsertTab({ room, media, onSave }: any) {
+function InsertTab({ room, media, onSave }: { room: RoomView; media: MediaData; onSave: (f: string, c: object) => void }) {
   const [editing, setEditing] = useState(!room.insert);
   const [form] = Form.useForm();
   const ins = room.insert;
-  const modeLabel: any = { manual: '手动触发', auto: '随直播自动', schedule: '定时插播' };
+  const modeLabel: Record<string, string> = { manual: '手动触发', auto: '随直播自动', schedule: '定时插播' };
   return (
     <Card title={<Space size={4}><ApiOutlined />插播（广告/短片插入）</Space>} className="lp-content-card" extra={ins && <Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag>}>
       {!editing && ins ? (
         <>
           <Descriptions column={1} size="small" bordered>
             <Descriptions.Item label="插播素材"><code>{ins.adFile}</code></Descriptions.Item>
-            <Descriptions.Item label="模式">{modeLabel[ins.mode] || ins.mode || '手动触发'}</Descriptions.Item>
+            <Descriptions.Item label="模式">{modeLabel[ins.mode || 'manual'] || ins.mode || '手动触发'}</Descriptions.Item>
             {ins.schedule && <Descriptions.Item label="定时">{ins.schedule}</Descriptions.Item>}
             <Descriptions.Item label="状态"><Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag></Descriptions.Item>
           </Descriptions>
@@ -628,21 +673,21 @@ function InsertTab({ room, media, onSave }: any) {
 }
 
 // ============ 角标 ============
-function OverlayTab({ room, overlayList, onSave }: any) {
+function OverlayTab({ room, overlayList, onSave }: { room: RoomView; overlayList: RoomOverlay[]; onSave: (f: string, c: object) => void }) {
   const enabled = room.overlays || [];
-  const toggle = async (ov: any, on: boolean) => {
-    const next = on ? [...enabled, { id: ov.id, type: ov.type, name: ov.name, config: ov.config }] : enabled.filter((e: any) => e.id !== ov.id);
+  const toggle = async (ov: RoomOverlay, on: boolean) => {
+    const next = on ? [...enabled, { id: ov.id, type: ov.type, name: ov.name, config: ov.config }] : enabled.filter((e: RoomOverlay) => e.id !== ov.id);
     await onSave('overlays', next);
   };
   return (
     <div>
       <Alert message="在「系统设置→角标库」创建角标模板，这里选用启用。支持台标Logo、滚动字幕、文字条、提示标四种。" type="info" style={{ marginBottom: 16 }} />
       <Card title="已启用角标" size="small" style={{ marginBottom: 16 }}>
-        {enabled.length === 0 ? <Empty description="未启用角标" /> : enabled.map((e: any) => <Tag key={e.id} color="blue">{e.name}</Tag>)}
+        {enabled.length === 0 ? <Empty description="未启用角标" /> : enabled.map((e: RoomOverlay) => <Tag key={e.id} color="blue">{e.name}</Tag>)}
       </Card>
       <Card title="角标库（选用）">
-        <List dataSource={overlayList} locale={{ emptyText: '角标库为空，请先创建' }} renderItem={(ov: any) => (
-          <List.Item actions={[<Switch key="s" checked={enabled.some((e: any) => e.id === ov.id)} onChange={(v) => toggle(ov, v)} />]}>
+        <List dataSource={overlayList} locale={{ emptyText: '角标库为空，请先创建' }} renderItem={(ov: RoomOverlay) => (
+          <List.Item actions={[<Switch key="s" checked={enabled.some((e: RoomOverlay) => e.id === ov.id)} onChange={(v) => toggle(ov, v)} />]}>
             <List.Item.Meta title={`${ov.name} (${ov.type})`} description={JSON.stringify(ov.config).slice(0, 80)} />
           </List.Item>
         )} />
@@ -652,27 +697,27 @@ function OverlayTab({ room, overlayList, onSave }: any) {
 }
 
 // ============ EPG ============
-function EpgTab({ roomId }: any) {
-  const [epgData, setEpgData] = useState<any>(null);
-  const [mediaData, setMediaData] = useState<any>({});
+function EpgTab({ roomId }: { roomId: string }) {
+  const [epgData, setEpgData] = useState<RoomEpg | null>(null);
+  const [mediaData, setMediaData] = useState<MediaData>({});
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingProgram, setEditingProgram] = useState<any>(null);
+  const [editingProgram, setEditingProgram] = useState<RoomEpgProgram | null>(null);
   const load = async () => {
-    const [e, m]: any = await Promise.all([api.epg.get(roomId), api.media.list('videos')]);
-    setEpgData(e); setMediaData(m);
+    const [e, m] = await Promise.all([api.epg.get(roomId), api.media.list('videos')]);
+    setEpgData(e.data); setMediaData(m.data);
   };
-  useEffect(() => { load(); }, [roomId]);
+  useEffect(() => { load(); }, [roomId]); // eslint-disable-line react-hooks/exhaustive-deps -- load 为数据获取回调，依赖 roomId 触发
   if (!epgData) return <Spin />;
   const programs = epgData.programs || [];
-  const sortedPrograms = [...programs].sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-  const cols = [
-    { title: '时段', width: 140, render: (_: any, r: any) => <Tag color="blue">{r.startTime} - {r.endTime}</Tag> },
+  const sortedPrograms = [...programs].sort((a: RoomEpgProgram, b: RoomEpgProgram) => (a.startTime || '').localeCompare(b.startTime || ''));
+  const cols: ColumnsType<RoomEpgProgram> = [
+    { title: '时段', width: 140, render: (_v, r) => <Tag color="blue">{r.startTime} - {r.endTime}</Tag> },
     { title: '节目名', dataIndex: 'name', render: (n: string) => <strong>{n}</strong> },
     { title: '素材', dataIndex: 'file', ellipsis: true, render: (f: string) => f?.split('/').pop() },
-    { title: '操作', width: 120, render: (_: any, r: any) => (
+    { title: '操作', width: 120, render: (_v, r) => (
       <Space size="small">
         <Button size="small" type="link" onClick={() => { setEditingProgram(r); setModalOpen(true); }}>编辑</Button>
-        <Popconfirm title="删除该节目？" onConfirm={async () => { await api.epg.set(roomId, { ...epgData, programs: programs.filter((p: any) => p.id !== r.id) }); load(); }}>
+        <Popconfirm title="删除该节目？" onConfirm={async () => { await api.epg.set(roomId, { ...epgData, programs: programs.filter((p: RoomEpgProgram) => p.id !== r.id) }); load(); }}>
           <Button size="small" type="link" danger>删除</Button>
         </Popconfirm>
       </Space>
@@ -694,22 +739,22 @@ function EpgTab({ roomId }: any) {
       )}
       <ProgramModal open={modalOpen} editing={editingProgram} mediaData={mediaData}
         onClose={() => setModalOpen(false)}
-        onSave={async (p: any) => {
-          const newPrograms = editingProgram ? programs.map((x: any) => x.id === p.id ? p : x) : [...programs, p];
+        onSave={async (p: RoomEpgProgram) => {
+          const newPrograms = editingProgram ? programs.map((x: RoomEpgProgram) => x.id === p.id ? p : x) : [...programs, p];
           await api.epg.set(roomId, { ...epgData, programs: newPrograms });
           setModalOpen(false); load();
         }} />
     </Card>
   );
 }
-function ProgramModal({ open, editing, mediaData, onClose, onSave }: any) {
+function ProgramModal({ open, editing, mediaData, onClose, onSave }: { open: boolean; editing: RoomEpgProgram | null; mediaData: MediaData; onClose: () => void; onSave: (p: RoomEpgProgram) => void }) {
   const [form] = Form.useForm();
   useEffect(() => {
     if (open) {
       if (editing) form.setFieldsValue(editing);
       else form.resetFields();
     }
-  }, [open, editing]);
+  }, [open, editing, form]);
   const submit = async () => {
     const v = await form.validateFields();
     // 校验结束时间大于开始时间
@@ -741,26 +786,27 @@ function ProgramModal({ open, editing, mediaData, onClose, onSave }: any) {
 }
 
 // ============ 转推（关联转码 + 格式）============
-function ForwardsTab({ room, onSave }: any) {
+function ForwardsTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: object) => void }) {
   const [editing, setEditing] = useState(false);
-  const [targets, setTargets] = useState(room.forwards || []);
+  const [targets, setTargets] = useState<RoomForward[]>(room.forwards || []);
+  const fwdCount = room.forwards?.length ?? 0;
   return (
-    <Card title="转推（一源多推）" className="lp-content-card" extra={room.forwards?.length > 0 && <Tag color="blue">{room.forwards.length}个目标</Tag>}>
+    <Card title="转推（一源多推）" className="lp-content-card" extra={fwdCount > 0 && <Tag color="blue">{fwdCount}个目标</Tag>}>
       {!editing ? (
         <>
-          <List size="small" bordered dataSource={room.forwards} locale={{ emptyText: '未配置' }} renderItem={(f: any) => <List.Item><Tag>{f.schema?.toUpperCase()}</Tag> {f.useTranscode && <Tag color="orange">转码</Tag>} <code>{f.url}</code></List.Item>} />
+          <List size="small" bordered dataSource={room.forwards} locale={{ emptyText: '未配置' }} renderItem={(f: RoomForward) => <List.Item><Tag>{f.schema?.toUpperCase()}</Tag> {f.useTranscode && <Tag color="orange">转码</Tag>} <code>{f.url}</code></List.Item>} />
           <Button style={{ marginTop: 8 }} onClick={() => { setTargets(room.forwards || []); setEditing(true); }}>{room.forwards?.length ? '编辑' : '添加'}</Button>
         </>
       ) : (
         <>
-          <List dataSource={targets} renderItem={(t: any, i: number) => (
+          <List dataSource={targets} renderItem={(t: RoomForward, i: number) => (
             <List.Item>
               <Space wrap>
                 <Input value={t.name} placeholder="名称" style={{ width: 100 }} onChange={(e) => { const a = [...targets]; a[i].name = e.target.value; setTargets(a); }} />
                 <Select value={t.schema || 'rtmp'} style={{ width: 90 }} onChange={(v) => { const a = [...targets]; a[i].schema = v; setTargets(a); }} options={[{ value: 'rtmp', label: 'RTMP' }, { value: 'rtsp', label: 'RTSP' }, { value: 'srt', label: 'SRT' }]} />
                 <Input value={t.url} placeholder="目标地址" style={{ width: 280 }} onChange={(e) => { const a = [...targets]; a[i].url = e.target.value; setTargets(a); }} />
                 <Switch checkedChildren="转码" unCheckedChildren="原画" checked={t.useTranscode} onChange={(v) => { const a = [...targets]; a[i].useTranscode = v; setTargets(a); }} />
-                <Button danger icon={<DeleteOutlined />} onClick={() => setTargets(targets.filter((_: any, idx: number) => idx !== i))} />
+                <Button danger icon={<DeleteOutlined />} onClick={() => setTargets(targets.filter((_u, idx: number) => idx !== i))} />
               </Space>
             </List.Item>
           )} />
@@ -776,14 +822,14 @@ function ForwardsTab({ room, onSave }: any) {
 }
 
 // ============ 录制（模式 + 重命名）============
-function RecordTab({ room, onSave }: any) {
+function RecordTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: object) => void }) {
   const [editing, setEditing] = useState(!room.record);
   const [form] = Form.useForm();
   const [mode, setMode] = useState(room.record?.mode || 'manual');
   const rec = room.record;
-  const modeLabel: any = { manual: '手动', live: '跟随直播', daily: '按天', weekly: '按周', single: '单次' };
+  const modeLabel: Record<string, string> = { manual: '手动', live: '跟随直播', daily: '按天', weekly: '按周', single: '单次' };
   return (
-    <Card title={<Space size={4}><SaveOutlined />录制</Space>} className="lp-content-card" extra={rec && <Tag color="orange">{modeLabel[rec.mode] || rec.mode}</Tag>}>
+    <Card title={<Space size={4}><SaveOutlined />录制</Space>} className="lp-content-card" extra={rec && <Tag color="orange">{modeLabel[rec.mode || 'manual'] || rec.mode}</Tag>}>
       {!editing && rec ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -793,7 +839,7 @@ function RecordTab({ room, onSave }: any) {
             {rec.startCron && <Descriptions.Item label="定时开始">{rec.startCron}</Descriptions.Item>}
             {rec.stopCron && <Descriptions.Item label="定时结束">{rec.stopCron}</Descriptions.Item>}
           </Descriptions>
-          <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(rec); setMode(rec.mode); setEditing(true); }}>编辑</Button>
+          <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(rec); setMode(rec.mode || 'manual'); setEditing(true); }}>编辑</Button>
         </>
       ) : (
         <Form form={form} layout="vertical" initialValues={rec || { mode: 'manual', rename: '{stream}_{date}_{time}' }}>
@@ -820,12 +866,12 @@ function RecordTab({ room, onSave }: any) {
 }
 
 // ============ 转码（完整参数）============
-function TranscodeTab({ room, onSave }: any) {
+function TranscodeTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: object) => void }) {
   const [editing, setEditing] = useState(!room.transcode);
   const [form] = Form.useForm();
   const tc = room.transcode;
   // 应用预设
-  const applyPreset = (p: any) => { form.setFieldsValue(p); };
+  const applyPreset = (p: Record<string, unknown>) => { form.setFieldsValue(p); };
   return (
     <Card title={<Space size={4}><SettingOutlined />转码（多码率）</Space>} className="lp-content-card" extra={tc && <Tag color={tc.active ? 'green' : 'default'}>{tc.resolution} · {tc.vbitrate}kbps</Tag>}>
       {!editing && tc ? (
@@ -877,14 +923,17 @@ function TranscodeTab({ room, onSave }: any) {
 }
 
 // ============ 延时播出 ============
-function DelayTab({ roomId, stream, delay }: any) {
+function DelayTab({ roomId, stream, delay }: { roomId: string; stream?: string; delay?: RoomDelay }) {
   const [secs, setSecs] = useState(delay?.delaySec || 30);
   const [loading, setLoading] = useState(false);
   const { message } = App.useApp();
   const start = async () => {
     setLoading(true);
     try { await api.delay.start(roomId, secs); message.success(`延时 ${secs}秒 已启动（输出 ${stream}_delay）`); }
-    catch (e: any) { message.error(e.response?.data?.error || '启动失败'); }
+    catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '启动失败');
+    }
     finally { setLoading(false); }
   };
   return (
@@ -892,7 +941,7 @@ function DelayTab({ roomId, stream, delay }: any) {
       <Alert type="info" message="原理：源流先落盘为 HLS 滑动窗口，延时 N 秒后重新推流到 {流名}_delay" style={{ marginBottom: 16 }} />
       <Space>
         <span>延时秒数：</span>
-        <InputNumber min={4} max={600} value={secs} onChange={(v: any) => setSecs(v || 30)} addonAfter="秒" />
+        <InputNumber min={4} max={600} value={secs} onChange={(v: number | null) => setSecs(v ?? 30)} addonAfter="秒" />
         {delay?.active ? (
           <>
             <Button loading={loading} onClick={async () => { setLoading(true); try { await api.delay.adjust(roomId, secs); message.success('已调整'); } finally { setLoading(false); } }}>调整延时</Button>
@@ -913,7 +962,7 @@ function DelayTab({ roomId, stream, delay }: any) {
 }
 
 // ============ 音频处理（归一化 + 电平表）============
-function AudioTab({ roomId, stream, audio }: any) {
+function AudioTab({ roomId, stream, audio }: { roomId: string; stream?: string; audio?: RoomAudio }) {
   const [mode, setMode] = useState(audio?.config?.mode || 'loudnorm');
   const [Iv, setIv] = useState(audio?.config?.I ?? -23);
   const [loading, setLoading] = useState(false);
@@ -922,7 +971,7 @@ function AudioTab({ roomId, stream, audio }: any) {
 
   useEffect(() => {
     const es = new EventSource(api.audio.monitorUrl(roomId));
-    es.onmessage = (ev: any) => {
+    es.onmessage = (ev: MessageEvent) => {
       const d = JSON.parse(ev.data);
       if (d.type === 'level') setLevels({ m: d.momentary, s: d.shortterm });
     };
@@ -932,15 +981,18 @@ function AudioTab({ roomId, stream, audio }: any) {
   const start = async () => {
     setLoading(true);
     try {
-      const cfg: any = { mode };
+      const cfg: Record<string, unknown> = { mode };
       if (mode === 'loudnorm') { cfg.I = Iv; cfg.TP = -1; cfg.LRA = 7; }
       await api.audio.start(roomId, cfg);
       message.success(`音频归一化已启动（输出 ${stream}_audio）`);
-    } catch (e: any) { message.error(e.response?.data?.error || '启动失败'); }
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '启动失败');
+    }
     finally { setLoading(false); }
   };
 
-  const Bar = ({ label, val }: any) => (
+  const Bar = ({ label, val }: { label: string; val: number }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 8 }}>
       <span style={{ width: 60 }}>{label}:</span>
       <div style={{ width: 300, height: 20, background: 'var(--lp-border)', borderRadius: 4, position: 'relative' }}>
@@ -959,7 +1011,7 @@ function AudioTab({ roomId, stream, audio }: any) {
             { value: 'dynaudnorm', label: 'dynaudnorm（动态归一化）' },
             { value: 'compand', label: 'compand（压缩器）' },
           ]} />
-          {mode === 'loudnorm' && <><span>目标响度:</span><InputNumber min={-40} max={0} value={Iv} onChange={(v: any) => setIv(v ?? -23)} addonAfter="LUFS" /></>}
+          {mode === 'loudnorm' && <><span>目标响度:</span><InputNumber min={-40} max={0} value={Iv} onChange={(v: number | null) => setIv(v ?? -23)} addonAfter="LUFS" /></>}
         </Space>
         <div>
           {audio?.active ? (
@@ -979,7 +1031,7 @@ function AudioTab({ roomId, stream, audio }: any) {
 }
 
 // ============ 紧急切播控制台 ============
-function SwitcherTab({ roomId, stream, switcher }: any) {
+function SwitcherTab({ roomId, stream, switcher }: { roomId: string; stream?: string; switcher?: RoomSwitcher }) {
   const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const defaultPush = resolvePushUrl({ app: 'live', stream });
   // 默认主路地址不再硬编码 docker 内网主机名（rtmp://zlm:1935），改用后端解析的推流基址（UX-DR-01）
@@ -997,7 +1049,7 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
   // switcher prop 变化时同步状态（轮询更新），但跳过正在编辑的字段
   useEffect(() => {
     if (switcher) {
-      setCurrent(switcher.current);
+      setCurrent(switcher.current ?? null);
       if (!editingRef.current.main && switcher.mainUrl) setMainUrl(switcher.mainUrl);
       if (!editingRef.current.backup && switcher.backupUrl !== undefined) setBackupUrl(switcher.backupUrl || '');
     }
@@ -1006,16 +1058,22 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
   const start = async () => {
     setLoading(true);
     try { await api.switcher.start(roomId, { mainUrl, backupUrl: backupUrl || undefined, slateText, autoFailover }); message.success(`切播已启动（输出 ${stream}_pgm）`); }
-    catch (e: any) { message.error(e.response?.data?.error || '启动失败'); }
+    catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '启动失败');
+    }
     finally { setLoading(false); }
   };
   const cut = async (target: number) => {
     setLoading(true);
-    try { const r: any = await api.switcher.cut(roomId, target); setCurrent(r.current); message.success(`已切到 ${['主路', '备路', '垫片'][target]}`); }
-    catch (e: any) { message.error(e.response?.data?.error || '切换失败'); }
+    try { const r = await api.switcher.cut(roomId, target); setCurrent(r.data.current ?? null); message.success(`已切到 ${['主路', '备路', '垫片'][target]}`); }
+    catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '切换失败');
+    }
     finally { setLoading(false); }
   };
-  const btnStyle = (t: number): any => ({ width: 120, height: 60, fontSize: 16, border: current === t ? '3px solid var(--lp-primary)' : undefined });
+  const btnStyle = (t: number): CSSProperties => ({ width: 120, height: 60, fontSize: 16, border: current === t ? '3px solid var(--lp-primary)' : undefined });
 
   return (
     <Card title="紧急切播控制台" className="lp-content-card" extra={switcher && <Tag color="processing">输出 {stream}_pgm</Tag>}>
@@ -1034,7 +1092,7 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
         <>
           {/* 切播按钮组 */}
           <div style={{ textAlign: 'center', marginBottom: 24, padding: 20, background: 'var(--lp-bg-soft)', borderRadius: 10 }}>
-            <div style={{ marginBottom: 12, color: 'var(--lp-text-secondary)', fontSize: 13 }}>当前信号：<Tag color={['green', 'blue', 'red'][current] || 'default'} style={{ fontSize: 14 }}>{['主路', '备路', '垫片'][current] || '未知'}</Tag></div>
+            <div style={{ marginBottom: 12, color: 'var(--lp-text-secondary)', fontSize: 13 }}>当前信号：<Tag color={['green', 'blue', 'red'][current ?? 0] || 'default'} style={{ fontSize: 14 }}>{['主路', '备路', '垫片'][current ?? 0] || '未知'}</Tag></div>
             <Space size="large">
               <Button type={current === 0 ? 'primary' : 'default'} style={btnStyle(0)} loading={loading} onClick={() => cut(0)}><VideoCameraOutlined /> 主路</Button>
               <Button type={current === 1 ? 'primary' : 'default'} style={btnStyle(1)} loading={loading} disabled={!backupUrl && !switcher.backupUrl} onClick={() => cut(1)}><DesktopOutlined /> 备路</Button>
@@ -1064,7 +1122,10 @@ function SwitcherTab({ roomId, stream, switcher }: any) {
                   await new Promise((r) => setTimeout(r, 500));
                   await api.switcher.start(roomId, { mainUrl, backupUrl: backupUrl || undefined, slateText, autoFailover });
                   message.success('信号源已更新，切播已重启');
-                } catch (e: any) { message.error(e.response?.data?.error || '更新失败'); }
+                } catch (e) {
+                  const err = e as ApiError;
+                  message.error(err.response?.data?.error || '更新失败');
+                }
                 finally { setLoading(false); }
               }}>应用更改（重启切播）</Button>
             </Form>

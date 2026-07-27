@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Card, Form, Input, Button, Typography, App, Alert } from 'antd';
 import { LockOutlined, SafetyOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import api from '../api';
+import type { ApiError } from '../types';
 
 export default function Login({ onOk }: { onOk: () => void }) {
   const [loading, setLoading] = useState(false);
@@ -14,15 +15,16 @@ export default function Login({ onOk }: { onOk: () => void }) {
     setLoading(true);
     setErr(null);
     try {
-      const r: any = await api.login(v.password);
+      const r = await api.login(v.password);
       if (r.data?.twoFactorRequired) {
         setTwoFactor(true);
         return;
       }
       message.success('登录成功');
       onOk();
-    } catch (e: any) {
-      setErr(e.response?.data?.error || '登录失败');
+    } catch (e) {
+      const err = e as ApiError;
+      setErr(err.response?.data?.error || '登录失败');
     } finally {
       setLoading(false);
     }
@@ -35,8 +37,9 @@ export default function Login({ onOk }: { onOk: () => void }) {
       await api.login2fa(v.code, recovery);
       message.success('登录成功');
       onOk();
-    } catch (e: any) {
-      setErr(e.response?.data?.error || '验证失败');
+    } catch (e) {
+      const err = e as ApiError;
+      setErr(err.response?.data?.error || '验证失败');
     } finally {
       setLoading(false);
     }

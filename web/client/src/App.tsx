@@ -8,6 +8,7 @@ import {
   AppstoreOutlined, VideoCameraOutlined, FileImageOutlined,
 } from '@ant-design/icons';
 import api from './api';
+import type { ApiError } from './types';
 import { useConfigStore } from './stores/configStore';
 import { useAuthStore } from './stores/authStore';
 import { useUiStore } from './stores/uiStore';
@@ -50,7 +51,7 @@ const menuItems = [
   ]},
 ];
 
-const ROUTE_NAMES: any = {
+const ROUTE_NAMES: Record<string, string> = {
   '/dashboard': '仪表盘', '/rooms': '直播间管理', '/monitor': '监看墙', '/player': '播放器',
   '/urls': '地址生成器', '/media': '素材库', '/auth': '鉴权配置', '/audit': '审计日志', '/settings': '系统设置',
 };
@@ -68,8 +69,8 @@ function MainLayout() {
     let alive = true;
     const tick = async () => {
       try {
-        const data: any = await api.rooms.list();
-        if (alive) setRooms(data);
+        const data = await api.rooms.list();
+        if (alive) setRooms(data.data);
       } catch {
         /* 瞬时错误忽略，下次轮询重试 */
       }
@@ -151,15 +152,16 @@ function ForceChangePassword({ onChanged }: { onChanged: () => void }) {
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
   const onOk = async () => {
-    const v: any = await form.validateFields();
+    const v = await form.validateFields();
     if (v.newPassword !== v.confirm) { message.error('两次输入的新密码不一致'); return; }
     setSubmitting(true);
     try {
       await api.auth.changePassword(v.newPassword);
       message.success('密码已修改，即将进入系统');
       onChanged(); // 重新拉取会话，forceChangePwd 置否
-    } catch (e: any) {
-      message.error(e.response?.data?.error || '修改失败');
+    } catch (e) {
+      const err = e as ApiError;
+      message.error(err.response?.data?.error || '修改失败');
     } finally {
       setSubmitting(false);
     }
@@ -205,9 +207,9 @@ export default function App() {
 
   const init = async () => {
     try {
-      const r: any = await api.me();
-      setUser(r.user); // role 来自后端会话，去除硬编码（UX-DR-05）
-      setForceChangePwd(!!r.user?.mustChangePassword);
+      const r = await api.me();
+      setUser(r.data.user); // role 来自后端会话，去除硬编码（UX-DR-05）
+      setForceChangePwd(!!r.data.user?.mustChangePassword);
     } catch {
       /* 未登录 */
     } finally {
@@ -219,7 +221,7 @@ export default function App() {
     init();
     // 启动即拉取播放/推流基址配置（AD-17-P1 / Story 4.1 地址统一收口）
     useConfigStore.getState().loadConfig();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 仅挂载时初始化，init 身份每次渲染重建，故意不加入依赖
 
   // 登录成功后重新拉取会话（含 role），再跳转
   const onLogin = async () => {

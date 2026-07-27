@@ -13,7 +13,7 @@ interface ConfigState {
   loadConfig: () => Promise<void>;
   setPlayBaseUrl: (u: string) => void;
   // 解析 RTMP 推流地址：rtmp://{rtmpPushHost}:{rtmpPort}/{app}/{stream}
-  resolvePushUrl: (opts: { app?: string; stream: string }) => string;
+  resolvePushUrl: (opts: { app?: string; stream?: string }) => string;
 }
 
 // 播放/推流地址统一收口（AD-17-P1 / Story 4.1）：所有页面不再硬编码 ZLM 端口，
@@ -29,13 +29,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   loaded: false,
   loadConfig: async () => {
     try {
-      const me: any = await api.me();
+      const me = await api.me();
       // 推流基址统一由后端 url-generator 产出（UX-DR-01）：取 public/publish 的 rtmp host:port
       let rtmpPushHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
       let rtmpPort = '1935';
       try {
-        const urls: any = await api.urls('live', '__probe__');
-        const publish = urls?.publish ?? urls?.public?.publish ?? {};
+        const urls = await api.urls('live', '__probe__');
+        const publish = urls.data?.publish ?? urls.data?.public?.publish ?? {};
         const raw = publish?.rtmp || '';
         if (raw) {
           const u = new URL(raw);
@@ -46,9 +46,9 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         /* 保持回退值 */
       }
       set({
-        playBaseUrl: me?.playBaseUrl || '',
-        zlmHttpPort: typeof me?.zlmHttpPort === 'number' ? me.zlmHttpPort : 8092,
-        cdnEnabled: !!me?.cdnEnabled,
+        playBaseUrl: me.data?.playBaseUrl || '',
+        zlmHttpPort: typeof me.data?.zlmHttpPort === 'number' ? me.data.zlmHttpPort : 8092,
+        cdnEnabled: !!me.data?.cdnEnabled,
         rtmpPushHost,
         rtmpPort,
         loaded: true,
