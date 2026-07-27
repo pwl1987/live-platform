@@ -743,7 +743,7 @@ export async function failoverToBackup(id) {
   await stopSource(room);
   const type = room.source.type;
   const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
-  let proxyKey = room.source.proxyKey;
+  let proxyKey;
   try {
     if (['rtsp', 'rtmp', 'hls'].includes(type)) {
       const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url: next, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
@@ -769,7 +769,7 @@ export async function revertToMain(id) {
   const urls = getSourceUrls(room);
   const type = room.source.type;
   const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
-  let proxyKey = room.source.proxyKey;
+  let proxyKey;
   try {
     if (['rtsp', 'rtmp', 'hls'].includes(type)) {
       const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url: urls[0], ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });

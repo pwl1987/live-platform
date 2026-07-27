@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment -- 零依赖 node:test 单测，不进入前端 tsc 构建，需跳过类型检查 */
 // @ts-nocheck
 // 零依赖 node:test 单测（node --experimental-strip-types --test 运行），不进入 tsc -b 前端构建
 import { test } from 'node:test';

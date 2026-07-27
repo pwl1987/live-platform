@@ -14,7 +14,7 @@ import pinoHttp from 'pino-http';
 import { logger } from './lib/logger.js';
 import { installGracefulShutdown } from './lib/graceful-shutdown.js';
 import { scheduleBackups } from './lib/backup.js';
-import { restoreSwitchers, restoreRooms, startReconcileLoop } from './lib/room-manager.js';
+import { restoreSwitchers, restoreRooms, startReconcileLoop, reconcile } from './lib/room-manager.js';
 import { initPassword } from './lib/password.js';
 import { getSessionSecret } from './lib/session-secret.js';
 import { buildCorsOptions } from './lib/cors-config.js';

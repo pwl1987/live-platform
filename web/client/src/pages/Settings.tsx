@@ -30,7 +30,7 @@ export default function Settings() {
   };
   const loadTf = async () => {
     try { const s: any = await api.twoFactor.status(); setTf({ enabled: !!s.enabled, available: !!s.available }); }
-    catch (e: any) { setTf({ enabled: false, available: true }); }
+    catch { setTf({ enabled: false, available: true }); }
   };
   useEffect(() => { load(); loadTf(); }, []);
 
