@@ -90,6 +90,7 @@ export default function RoomDetail() {
         { key: 'overview', label: '概览', children: <OverviewTab room={room} onAct={act} onSave={saveFeature} /> },
         { key: 'source', label: '内容源', children: <SourceTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'filler', label: '垫片', children: <FillerTab room={room} media={media} onSave={saveFeature} /> },
+        { key: 'insert', label: '插播', children: <InsertTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'epg', label: '编排播出', children: <EpgTab roomId={room.id} /> },
         { key: 'overlays', label: '角标', children: <OverlayTab room={room} overlayList={overlayList} onSave={saveFeature} /> },
         { key: 'forwards', label: '转推', children: <ForwardsTab room={room} onSave={saveFeature} /> },
@@ -577,6 +578,48 @@ function FillerTab({ room, media, onSave }: any) {
           <Space>
             <Button type="primary" onClick={async () => { await onSave('filler', await form.validateFields()); setEditing(false); }}>保存</Button>
             {fl && <Button onClick={() => setEditing(false)}>取消</Button>}
+          </Space>
+        </Form>
+      )}
+    </Card>
+  );
+}
+
+// ============ 插播（广告/短片插入）============
+function InsertTab({ room, media, onSave }: any) {
+  const [editing, setEditing] = useState(!room.insert);
+  const [form] = Form.useForm();
+  const ins = room.insert;
+  const modeLabel: any = { manual: '手动触发', auto: '随直播自动', schedule: '定时插播' };
+  return (
+    <Card title={<Space size={4}><ApiOutlined />插播（广告/短片插入）</Space>} className="lp-content-card" extra={ins && <Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag>}>
+      {!editing && ins ? (
+        <>
+          <Descriptions column={1} size="small" bordered>
+            <Descriptions.Item label="插播素材"><code>{ins.adFile}</code></Descriptions.Item>
+            <Descriptions.Item label="模式">{modeLabel[ins.mode] || ins.mode || '手动触发'}</Descriptions.Item>
+            {ins.schedule && <Descriptions.Item label="定时">{ins.schedule}</Descriptions.Item>}
+            <Descriptions.Item label="状态"><Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag></Descriptions.Item>
+          </Descriptions>
+          <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(ins); setEditing(true); }}>编辑</Button>
+        </>
+      ) : (
+        <Form form={form} layout="vertical" initialValues={ins || { mode: 'manual', active: false }}>
+          <Form.Item name="adFile" label="插播素材" rules={[{ required: true, message: '请选择插播视频' }]}>
+            <MediaPicker mediaData={media} filter="video" placeholder="从素材库选择插播视频（mp4 等）" />
+          </Form.Item>
+          <Form.Item name="mode" label="插播模式" tooltip="manual：手动触发；auto：随直播自动插入；schedule：按定时插入">
+            <Select options={[{ value: 'manual', label: '手动触发' }, { value: 'auto', label: '随直播自动' }, { value: 'schedule', label: '定时插播' }]} />
+          </Form.Item>
+          <Form.Item name="schedule" label="定时（Cron）" tooltip="mode=schedule 时生效，到点自动插播">
+            <CronTimePicker />
+          </Form.Item>
+          <Form.Item name="active" label="启用插播" valuePropName="checked" tooltip="开启后该房间直播时插入此素材">
+            <Switch checkedChildren="启用" unCheckedChildren="停用" />
+          </Form.Item>
+          <Space>
+            <Button type="primary" onClick={async () => { await onSave('insert', await form.validateFields()); setEditing(false); }}>保存</Button>
+            {ins && <Button onClick={() => setEditing(false)}>取消</Button>}
           </Space>
         </Form>
       )}
