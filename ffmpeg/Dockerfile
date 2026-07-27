@@ -15,9 +15,9 @@ RUN id -u 1000 >/dev/null 2>&1 && echo "uid 1000 已存在，复用" || useradd 
 
 # 让 ffmpeg 服务（以 uid 1000 运行）能在 ffmpeg_sock 命名卷中创建 unix socket：
 # 该卷挂载点默认 root:root 0755，uid 1000 无写权限会导致 socket 创建失败，
-# 进而 /api/health 的 ffmpeg 探活返回 503。此处将镜像内 /run/ffmpeg 属主设为 1000，
-# 命名卷首次挂载会从镜像复制该目录权限（详见 FR-16 / NFR-SEC-01）。
-RUN mkdir -p /run/ffmpeg && chown 1000:1000 /run/ffmpeg
+# 进而 /api/health 的 ffmpeg 探活返回 503。此处将镜像内 /run/ffmpeg 设为 0777（world-writable），
+# 命名卷首次挂载会从镜像复制该目录权限，确保 uid 1000 可写入 socket（详见 FR-16 / NFR-SEC-01）。
+RUN mkdir -p /run/ffmpeg && chmod 0777 /run/ffmpeg
 
 # 拷贝 ffmpeg-as-a-Service 应用（compose 的 ffmpeg 服务以 entrypoint 覆盖运行它）
 COPY service/ /app/service/

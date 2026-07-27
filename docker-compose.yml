@@ -8,7 +8,9 @@ services:
     container_name: lp-ffmpeg
     restart: always
     # 覆盖基础镜像的 ENTRYPOINT（仍维持 ["ffmpeg"] 供 orchestrator 临时容器使用）
-    entrypoint: ["node", "/app/service/server.js"]
+    # 用 nodejs 而非 node：Ubuntu nodejs 包主二进制为 nodejs（部分镜像源不提供 node 别名），
+    # 否则容器 init 报 "node: executable file not found in $PATH"，ffmpeg 服务无法启动。
+    entrypoint: ["nodejs", "/app/service/server.js"]
     user: "1000:1000"
     # 挂载为 compose 级静态绑定：相对路径在 compose 文件所在目录解析即宿主机绝对路径，
     # 与 web 服务一致；区别于 docker-orchestrator 经 docker.sock 编程创建容器时须用 HOST_* 环境变量（AD-3）。
