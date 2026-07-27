@@ -382,6 +382,9 @@ function QualityReportView({ report, history }: any) {
   );
 }
 
+const FAILOVER_LABELS: any = { auto: 'auto 软切+原生', native: 'native 原生', soft: 'soft 软切' };
+const failoverLabel = (s?: string) => FAILOVER_LABELS[s || 'auto'] || 'auto 软切+原生';
+
 // ============ 内容源（双模式 + 检测 + 复制）============
 function SourceTab({ room, onSave }: any) {
   const { message } = App.useApp();
@@ -391,9 +394,25 @@ function SourceTab({ room, onSave }: any) {
   // 编辑 source 时登记字段，轮询合并（applyRoomPatch）跳过，避免覆盖正在输入的内容（AD-17-P3 / F-06）
   useEffect(() => { if (editing) addEditingField('source'); else removeEditingField('source'); }, [editing, addEditingField, removeEditingField]);
   const [form] = Form.useForm();
-  const [checking, setChecking] = useState(false);
-  const [checkResult, setCheckResult] = useState<any>(null);
+  const [checkMap, setCheckMap] = useState<Record<number, any>>({});
+  const [checkingIdx, setCheckingIdx] = useState<number | null>(null);
   const src = room.source;
+  // 多源 failover（FR-15 / 5-1）前端化：从 room.source 派生初始表单值（兼容旧单 url 数据）
+  const initialSrc: any = {
+    mode: src?.mode || 'push',
+    type: src?.type || 'rtmp',
+    autoRetry: src?.autoRetry ?? true,
+    urls: src?.urls?.length ? [...src.urls] : (src?.url ? [src.url] : ['']),
+    failover: {
+      enabled: src?.failover?.enabled ?? false,
+      strategy: src?.failover?.strategy || 'auto',
+      autoRevert: src?.failover?.autoRevert ?? true,
+    },
+  };
+  // 实时监听 urls / failover.enabled，控制热备开关可用性（需 ≥2 个地址）
+  const urlsWatch = Form.useWatch('urls', form) as (string | undefined)[] | undefined;
+  const failoverEnabled = Form.useWatch(['failover', 'enabled'], form) as boolean | undefined;
+  const canFailover = (urlsWatch?.filter((u) => u && String(u).trim()).length || 0) > 1;
   const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const stream = room.stream || room.id || 'livestream';
   const pushUrl = resolvePushUrl({ app: 'live', stream });
@@ -408,15 +427,38 @@ function SourceTab({ room, onSave }: any) {
             {src.mode === 'push' && <Descriptions.Item label="推流地址">
               <Space><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{pushUrl}</code><Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copy(pushUrl)}>复制</Button></Space>
             </Descriptions.Item>}
-            {src.mode === 'pull' && <Descriptions.Item label="拉流地址"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{src.url || '(未设置)'}</code></Descriptions.Item>}
+            {src.mode === 'pull' && (
+              <Descriptions.Item label="拉流地址">
+                {(() => {
+                  const us = src.urls?.length ? src.urls : (src.url ? [src.url] : []);
+                  if (!us.length) return <span style={{ color: 'var(--lp-text-dim)' }}>(未设置)</span>;
+                  return us.map((u: string, i: number) => (
+                    <div key={i} style={{ marginBottom: i < us.length - 1 ? 4 : 0 }}>
+                      <code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{u}</code>
+                      {i > 0 && <Tag color="orange" style={{ marginLeft: 6 }}>备{i}</Tag>}
+                      {i === 0 && src.failover?.enabled && us.length > 1 && <Tag color="blue" style={{ marginLeft: 6 }}>{failoverLabel(src.failover.strategy)}</Tag>}
+                    </div>
+                  ));
+                })()}
+              </Descriptions.Item>
+            )}
             {src.type && <Descriptions.Item label="协议"><Tag>{src.type.toUpperCase()}</Tag></Descriptions.Item>}
+            {src.mode === 'pull' && src.failover?.enabled && (src.urls?.length || 0) > 1 && (
+              <Descriptions.Item label="多源热备">
+                <Space size={4}>
+                  <Tag color="blue">{failoverLabel(src.failover.strategy)}</Tag>
+                  {src.failover.autoRevert && <Tag color="green">主源恢复自动回切</Tag>}
+                  {src.usingBackup && <Tag color="orange">当前使用备源</Tag>}
+                </Space>
+              </Descriptions.Item>
+            )}
           </Descriptions>
-          <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(src); setEditing(true); setCheckResult(null); }}>编辑</Button>
+          <Button style={{ marginTop: 8 }} onClick={() => { form.setFieldsValue(initialSrc); setEditing(true); setCheckMap({}); }}>编辑</Button>
         </>
       ) : (
-        <Form form={form} layout="vertical" initialValues={src || { mode: 'push', type: 'rtmp', autoRetry: true }}>
+        <Form form={form} layout="vertical" initialValues={initialSrc}>
           <Form.Item name="mode" label="接入模式">
-            <Select onChange={() => setCheckResult(null)} options={[
+            <Select onChange={() => setCheckMap({})} options={[
               { value: 'push', label: '推流模式（系统分配地址，等外部推入）' },
               { value: 'pull', label: '拉流模式（系统主动拉取外部流）' },
             ]} />
@@ -426,20 +468,60 @@ function SourceTab({ room, onSave }: any) {
               <Form.Item name="type" label="拉流协议" tooltip="支持 RTSP/RTMP/HLS/UDP">
                 <Select options={[{ value: 'rtsp', label: 'RTSP（摄像头）' }, { value: 'rtmp', label: 'RTMP' }, { value: 'hls', label: 'HLS' }, { value: 'udp', label: 'UDP 单播' }, { value: 'udp_multicast', label: 'UDP 组播' }]} />
               </Form.Item>
-              <Form.Item name="url" label="拉流地址" rules={[{ required: true, message: '请输入拉流地址' }]}>
-                <Input placeholder="rtsp://user:pwd@192.168.1.64:554/stream" />
+              <Form.Item label="拉流地址（多源热备）" required tooltip="第一项为主源，后续为备源；主源异常自动切换到备源">
+                <Form.List name="urls" rules={[{ validator: async (_, urls) => {
+                  const valid = Array.isArray(urls) && urls.some((u: string) => u && String(u).trim());
+                  if (!valid) throw new Error('请至少填写一个拉流地址');
+                } }]}>
+                  {(fields, { add, remove }, { errors }) => (
+                    <>
+                      {fields.map((field, idx) => (
+                        <Space key={field.key} align="baseline" style={{ display: 'flex', marginBottom: 8 }}>
+                          <Tag color={idx === 0 ? 'blue' : 'orange'} style={{ minWidth: 44, textAlign: 'center' }}>{idx === 0 ? '主源' : `备${idx}`}</Tag>
+                          <Form.Item {...field} rules={[{ required: true, whitespace: true, message: '请输入拉流地址' }]} noStyle>
+                            <Input placeholder="rtsp://user:pwd@192.168.1.64:554/stream" style={{ width: 380 }} />
+                          </Form.Item>
+                          <Button size="small" icon={<CheckCircleOutlined />} loading={checkingIdx === field.name} onClick={async () => {
+                            const u = form.getFieldValue(['urls', field.name]);
+                            if (!u || !u.trim()) { message.warning('请先输入地址'); return; }
+                            setCheckingIdx(field.name);
+                            try {
+                              const res = await api.rooms.checkSource(u);
+                              setCheckMap((m) => ({ ...m, [field.name]: res }));
+                            } catch {
+                              setCheckMap((m) => ({ ...m, [field.name]: { valid: false, error: '检测失败' } }));
+                            } finally { setCheckingIdx(null); }
+                          }}>检测</Button>
+                          {checkMap[field.name] && <Tag color={checkMap[field.name].valid ? 'green' : 'red'}>{checkMap[field.name].valid ? `有效${checkMap[field.name].info?.video ? ` (${checkMap[field.name].info.video.width}x${checkMap[field.name].info.video.height})` : ''}` : checkMap[field.name].error || '无法连接'}</Tag>}
+                          {fields.length > 1 && <Button size="small" danger type="link" icon={<DeleteOutlined />} onClick={() => remove(field.name)}>删除</Button>}
+                        </Space>
+                      ))}
+                      <Button type="dashed" onClick={() => add('')} icon={<PlusOutlined />} style={{ marginBottom: 8 }}>添加备源</Button>
+                      {errors.length > 0 && <div style={{ color: 'var(--lp-danger)', marginBottom: 8 }}>{errors[0]}</div>}
+                    </>
+                  )}
+                </Form.List>
               </Form.Item>
-              <Space style={{ marginBottom: 8 }}>
-                <Button loading={checking} onClick={async () => {
-                  const url = form.getFieldValue('url');
-                  if (!url) { message.warning('请先输入地址'); return; }
-                  setChecking(true);
-                  try { setCheckResult(await api.rooms.checkSource(url)); }
-                  catch { setCheckResult({ valid: false, error: '检测失败' }); }
-                  finally { setChecking(false); }
-                }}>检测有效性</Button>
-                {checkResult && <Tag color={checkResult.valid ? 'green' : 'red'}>{checkResult.valid ? `有效 ${checkResult.info?.video ? `(${checkResult.info.video.width}x${checkResult.info.video.height})` : ''}` : `${checkResult.error || '无法连接'}`}</Tag>}
-              </Space>
+              <Form.Item label="多源热备（failover）" tooltip={canFailover ? '主源异常时自动切换到备源' : '需配置 2 个及以上拉流地址才能启用热备'}>
+                <Form.Item name={['failover', 'enabled']} valuePropName="checked" noStyle>
+                  <Switch checkedChildren="启用" unCheckedChildren="停用" disabled={!canFailover} />
+                </Form.Item>
+                {!canFailover && <span style={{ marginLeft: 8, color: 'var(--lp-text-dim)', fontSize: 12 }}>（需 ≥2 个地址）</span>}
+              </Form.Item>
+              <Form.Item label="切换策略" tooltip="auto：软切为主、原生兜底；native：依赖 ZLM 原生多源；soft：仅软切备源">
+                <Form.Item name={['failover', 'strategy']} noStyle>
+                  <Select disabled={!failoverEnabled} options={[
+                    { value: 'auto', label: 'auto（软切为主，原生兜底）' },
+                    { value: 'native', label: 'native（ZLM 原生多源）' },
+                    { value: 'soft', label: 'soft（仅软切备源）' },
+                  ]} />
+                </Form.Item>
+              </Form.Item>
+              <Form.Item label="主源恢复自动回切" tooltip="主源恢复后自动切回主源（soft/auto 策略生效）">
+                <Form.Item name={['failover', 'autoRevert']} valuePropName="checked" noStyle>
+                  <Switch checkedChildren="开启" unCheckedChildren="关闭" disabled={!failoverEnabled} />
+                </Form.Item>
+              </Form.Item>
               <Form.Item name="autoRetry" label="断流自动重连" valuePropName="checked" tooltip="断流后自动重试拉流">
                 <Switch checkedChildren="开启" unCheckedChildren="关闭" />
               </Form.Item>
@@ -453,8 +535,25 @@ function SourceTab({ room, onSave }: any) {
           <div style={{ marginTop: 12 }}>
             <Space>
               <Button type="primary" onClick={async () => {
-                try { await onSave('source', await form.validateFields()); setEditing(false); }
-                catch { message.error('请填写完整'); }
+                try {
+                  const v: any = await form.validateFields();
+                  let cfg: any;
+                  if (v.mode === 'push') {
+                    cfg = { mode: 'push', autoRetry: v.autoRetry ?? true };
+                  } else {
+                    const urls = (v.urls || []).map((u: string) => (u || '').trim()).filter(Boolean);
+                    cfg = { mode: 'pull', type: v.type, autoRetry: v.autoRetry ?? true };
+                    if (urls.length <= 1) cfg.url = urls[0] || '';
+                    else cfg.urls = urls;
+                    if (v.failover?.enabled && urls.length > 1) {
+                      cfg.failover = { enabled: true, strategy: v.failover.strategy || 'auto', autoRevert: v.failover.autoRevert ?? true };
+                    } else {
+                      cfg.failover = { enabled: false };
+                    }
+                  }
+                  await onSave('source', cfg);
+                  setEditing(false);
+                } catch { message.error('请填写完整'); }
               }}>保存</Button>
               {src && <Button onClick={() => setEditing(false)}>取消</Button>}
             </Space>
