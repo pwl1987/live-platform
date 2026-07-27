@@ -8,6 +8,7 @@ import streamsRouter from './streams.js';
 import backupRouter from './backup.js';
 import settingsRouter from './settings.js';
 import healthRouter from './health.js';
+import reconcileRouter from './reconcile.js';
 import { auth } from './_shared.js';
 
 const router = Router();
@@ -19,6 +20,7 @@ router.use(hookRouter);
 router.use(streamsRouter);
 router.use(backupRouter);
 router.use(settingsRouter);
+router.use(reconcileRouter);
 
 export default router;
 export { auth };

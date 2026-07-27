@@ -14,7 +14,7 @@ import pinoHttp from 'pino-http';
 import { logger } from './lib/logger.js';
 import { installGracefulShutdown } from './lib/graceful-shutdown.js';
 import { scheduleBackups } from './lib/backup.js';
-import { restoreSwitchers, restoreRooms } from './lib/room-manager.js';
+import { restoreSwitchers, restoreRooms, startReconcileLoop } from './lib/room-manager.js';
 import { initPassword } from './lib/password.js';
 import { getSessionSecret } from './lib/session-secret.js';
 import { buildCorsOptions } from './lib/cors-config.js';
@@ -233,6 +233,8 @@ server.listen(PORT, '0.0.0.0', () => {
   scheduleBackups();
   restoreSwitchers();
   restoreRooms().catch((e) => console.error('[startup] restoreRooms 失败（不影响启动）:', e)); // Story 4.1：web 重启恢复房间状态机并 adopt-aware 续播（须在 initStore 之后）
+  startReconcileLoop(); // Story 4.2：启动后周期对账（默认 30s，幂等；RECONCILE_INTERVAL_MS / RECONCILE_AGGRESSIVE_CLEANUP 可调）
+  reconcile().catch((e) => console.error('[reconcile] 启动立即对账失败（留待周期对账）:', e.message)); // AC-4a：启动即对账一次（R3 重入保护防叠加）
   scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
   startRestoreTempReaper(); // 清理残留解压临时目录，防止 inode/磁盘耗尽
   applyHlsTuning(); // Story 3-2：HLS 快速起播，best-effort 应用 HLS_* 旋钮到 ZLM（非阻塞）

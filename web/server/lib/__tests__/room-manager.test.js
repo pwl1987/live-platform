@@ -6,10 +6,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import express from 'express';
 
 let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms;
+let reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop;
 let dispatchCalls, cancelCalls, createCalls, zlmCalls;
 let adoptCalls, runningJobs, queryJobImpl, ffmpegUp, throwFor, mediaOnline;
+let mediaList = [];
+let mediaRecording = false;
 let tmp;
 
 function injectFakes() {
@@ -23,6 +27,7 @@ function injectFakes() {
   queryJobImpl = async () => 'running';
   ffmpegUp = true;
   mediaOnline = true;
+  mediaRecording = false;
   const fakeDispatch = async (job) => {
     if (throwFor.has(job.name)) throw new Error('simulated dispatch failure');
     dispatchCalls.push(job);
@@ -32,6 +37,7 @@ function injectFakes() {
   const fakeCancel = async (key) => { cancelCalls.push(key); return {}; };
   const fakeZlm = {
     getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: mediaOnline } }; },
+    getMediaList: async () => ({ data: mediaList }),
     addStreamProxy: async () => { zlmCalls.push('addStreamProxy'); return { data: { key: 'k' } }; },
     delStreamProxy: async () => { zlmCalls.push('delStreamProxy'); return {}; },
     addFFmpegSource: async () => { zlmCalls.push('addFFmpegSource'); return { data: { key: 'k' } }; },
@@ -40,6 +46,7 @@ function injectFakes() {
     delStreamPusherProxy: async () => { zlmCalls.push('delStreamPusherProxy'); return {}; },
     startRecord: async () => { zlmCalls.push('startRecord'); return {}; },
     stopRecord: async () => { zlmCalls.push('stopRecord'); return {}; },
+    isRecording: async () => { zlmCalls.push('isRecording'); return { data: { recording: mediaRecording } }; },
   };
   const fakeAdopt = (id, type) => { adoptCalls.push([id, type]); return { id, type, status: 'running' }; };
   const fakeQuery = async (name) => queryJobImpl(name);
@@ -68,7 +75,8 @@ before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-rm-'));
   process.env.CONFIG_PATH = tmp;
   process.env.HOST_CONFIG_PATH = tmp;
-  ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms } =
+  ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms,
+    reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop } =
     await import('../room-manager.js'));
   // 注入 transcode-manager 的硬件加速探测桩，避免测试触达 ffmpeg 服务 socket
   const tm = await import('../transcode-manager.js');
@@ -470,6 +478,163 @@ describe('Story 4.1 web 自愈：重启恢复状态机并 adopt-aware 续播（F
       assert.deepEqual(proxyArgs[0], proxyArgs[1], '两次重挂参数完全一致（同 stream key，ZLM 按 key 幂等，无重复注册）');
     } finally {
       injectFakes(); // 还原 fake zlm 等注入，避免污染后续用例
+    }
+  });
+});
+
+describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-REC-01）', () => {
+  beforeEach(() => {
+    mediaList = [];
+    if (process.env.RECONCILE_AGGRESSIVE_CLEANUP !== undefined) delete process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+  });
+  afterEach(() => {
+    stopReconcileLoop();
+    if (process.env.RECONCILE_AGGRESSIVE_CLEANUP !== undefined) delete process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+  });
+
+  test('reconcile：缺失的拉流代理按 stream key 幂等重挂（FR-13 / AC-1 / AC-6）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    mediaList = []; // ZLM 实际无该流 → 缺失
+    queryJobImpl = async () => 'running';
+    const before = zlmCalls.filter((c) => c === 'addStreamProxy').length;
+    const report = await reconcile();
+    const after = zlmCalls.filter((c) => c === 'addStreamProxy').length;
+    assert.ok(after > before, 'reconcile 应重挂缺失的拉流代理');
+    assert.ok(report.zlm.reattached.includes(`live/${room.stream}`), '报告应含被重挂的流');
+    assert.equal(getReconcileReport(), report, 'getReconcileReport 应返回最近报告');
+  });
+
+  test('reconcile：只读孤儿流（reader=0）默认只标记不杀（NFR-AVAIL-01 / AC-7 / AC-8）', async () => {
+    mediaList = [{ app: 'live', stream: 'ghost', readerCount: 0, originType: 5 }];
+    const report = await reconcile();
+    assert.ok(report.zlm.orphan.some((o) => o.key === 'live/ghost'), '孤儿应进 drift 报告');
+    assert.equal(report.zlm.orphanKilled.length, 0, '保守模式不杀孤儿');
+    assert.equal(zlmCalls.filter((c) => c.startsWith('del')).length, 0, '保守模式不调用删除');
+  });
+
+  test('reconcile：RECONCILE_AGGRESSIVE_CLEANUP=true 清理 reader=0 非系统孤儿（AC-7）', async () => {
+    mediaList = [{ app: 'live', stream: 'ghost', readerCount: 0, originType: 5 }];
+    process.env.RECONCILE_AGGRESSIVE_CLEANUP = 'true';
+    try {
+      const report = await reconcile();
+      assert.ok(report.zlm.orphanKilled.includes('live/ghost'), '激进模式应清理孤儿');
+      assert.ok(zlmCalls.includes('delStreamProxy'), '激进模式应调用 delStreamProxy');
+    } finally {
+      delete process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+    }
+  });
+
+  test('reconcile：有观看者的孤儿只标记不杀，即使激进模式（NFR-AVAIL-01）', async () => {
+    mediaList = [{ app: 'live', stream: 'watched', readerCount: 3, originType: 5 }];
+    process.env.RECONCILE_AGGRESSIVE_CLEANUP = 'true';
+    try {
+      const report = await reconcile();
+      assert.ok(report.zlm.orphan.some((o) => o.key === 'live/watched'), '有观看者孤儿应进报告');
+      assert.equal(report.zlm.orphanKilled.length, 0, '有观看者孤儿绝不杀');
+    } finally {
+      delete process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+    }
+  });
+
+  test('reconcile：系统垫片流（live/screen、live/pad）受保护，永不清理（AC-8）', async () => {
+    mediaList = [
+      { app: 'live', stream: 'screen', readerCount: 0, originType: 5 },
+      { app: 'live', stream: 'pad', readerCount: 0, originType: 5 },
+    ];
+    process.env.RECONCILE_AGGRESSIVE_CLEANUP = 'true';
+    try {
+      const report = await reconcile();
+      assert.equal(report.zlm.orphanKilled.length, 0, '系统垫片流不得清理');
+    } finally {
+      delete process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+    }
+  });
+
+  test('reconcile：ready 房间常驻垫片流 live/<stream> 不算孤儿（F5/AC-8）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id); // ready 启动 filler，出版 live/<room.stream>
+    mediaList = [{ app: 'live', stream: room.stream, readerCount: 0, originType: 5 }];
+    const report = await reconcile();
+    assert.equal(report.zlm.orphan.filter((o) => o.key === `live/${room.stream}`).length, 0, 'ready 垫片流不得判孤儿');
+    assert.equal(report.zlm.orphanKilled.length, 0, '不得清理合法垫片流');
+    assert.equal(zlmCalls.filter((c) => c.startsWith('del')).length, 0, '不得调用删除');
+  });
+
+  test('reconcile：live + record.active 未录制则补建 startRecord（F7/D1）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    rooms.setFeature(room.id, 'record', { mode: 'live', active: true, recording: false });
+    await rooms.ready(room.id);
+    await rooms.start(room.id); // live
+    mediaRecording = false; // 模拟 ZLM 侧未录制
+    const report = await reconcile();
+    assert.ok(zlmCalls.includes('startRecord'), '应补建录制 startRecord');
+    assert.ok(report.records.ensured.includes(room.stream), '报告应含 ensured');
+    assert.equal(rooms.get(room.id).record.recording, true, '房间录制标记应置 true');
+  });
+
+  test('reconcile：非 live 但仍在录制则停录 stopRecord（F7/D1）', async () => {
+    const room = makeRoom();
+    rooms.setFeature(room.id, 'record', { mode: 'live', active: true, recording: true });
+    // 保持 pending（非 live），但录制标记为真 → 孤儿录制
+    mediaRecording = true;
+    const report = await reconcile();
+    assert.ok(zlmCalls.includes('stopRecord'), '应停录孤儿录制 stopRecord');
+    assert.ok(report.records.stopped.includes(room.stream), '报告应含 stopped');
+    assert.equal(rooms.get(room.id).record.recording, false, '房间录制标记应复位');
+  });
+
+  test('reconcile：报告结构完整（zlm + ffmpeg 双轴，AC-3 / UX-S0-02）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    mediaList = [];
+    const report = await reconcile();
+    for (const k of ['expected', 'actual', 'missing', 'reattached', 'orphan', 'orphanKilled']) {
+      assert.ok(k in report.zlm, `zlm 报告应含 ${k}`);
+    }
+    for (const k of ['declared', 'running', 'redispatched', 'notRunning', 'orphan']) {
+      assert.ok(k in report.ffmpeg, `ffmpeg 报告应含 ${k}`);
+    }
+    assert.ok(typeof report.timestamp === 'string', '报告含时间戳');
+  });
+
+  test('reconcile：声明 ffmpeg job 不在跑则 adopt-aware 重派（FR-12.3 / AC-2）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    rooms.update(room.id, { transcode: { type: 'fast', active: true } });
+    await rooms.start(room.id);
+    mediaList = [];
+    queryJobImpl = async (name) => (name.startsWith('tc-') ? 'done' : 'running');
+    const dispBefore = dispatchCalls.length;
+    await reconcile();
+    assert.ok(dispatchCalls.length > dispBefore, 'transcode 缺失应触发重新派派发');
+  });
+
+  test('startReconcileLoop：幂等且周期触发 reconcile 产出报告（AC-5）', async () => {
+    stopReconcileLoop();
+    startReconcileLoop(40);
+    startReconcileLoop(40); // 第二次应被忽略（幂等），不叠加定时器
+    await new Promise((r) => setTimeout(r, 130));
+    stopReconcileLoop();
+    assert.ok(getReconcileReport(), '周期对账应产出报告');
+  });
+
+  test('POST /api/reconcile 需鉴权（AD-4）：未登录返回 401/403（AC-4）', async () => {
+    const app = express();
+    app.use(express.json());
+    const reconcileRouter = (await import('../../routes/reconcile.js')).default;
+    app.use('/api/reconcile', reconcileRouter);
+    const server = app.listen(0);
+    const { port } = server.address();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/reconcile`, { method: 'POST' });
+      assert.ok(res.status === 401 || res.status === 403, `未登录 POST 应被拒，got ${res.status}`);
+      const res2 = await fetch(`http://127.0.0.1:${port}/api/reconcile`);
+      assert.ok(res2.status === 401 || res2.status === 403, `未登录 GET 应被拒，got ${res2.status}`);
+    } finally {
+      server.close();
     }
   });
 });

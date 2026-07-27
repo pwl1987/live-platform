@@ -2,7 +2,7 @@
 // pending(未开始) → ready(预直播/推垫片) → live(直播中) → ended(已结束)
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
-import { dispatchJob, cancelJobDispatch, adoptJob, queryJobStatus } from './job-dispatch.js';
+import { dispatchJob, cancelJobDispatch, adoptJob, queryJobStatus, listActiveJobs } from './job-dispatch.js';
 import { checkFfmpegService } from './ffmpeg-client.js';
 import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
@@ -346,6 +346,254 @@ async function restoreJob(name, type, reDispatchFn) {
       console.error(`[room] restoreJob ${name}: 重新派发失败: ${e.message}`);
     }
   }
+}
+
+// ============ Story 4.2：reconcile 实际态↔声明态对账（FR-13 / AD-13）============
+// 复用 4.1 的 restoreJob / adoptJob / addStreamProxy 重挂基座；本模块只做"对账 + 保守清理 + 报告"，
+// 不重复实现 ffmpeg kill 裁定（留 4.3）。默认对孤儿流只标记不杀（NFR-AVAIL-01 优先于回收）。
+// 系统垫片流（切播彩条/信号中断）受保护，永不清理。
+const RECONCILE_SYSTEM_STREAMS = new Set(['live/screen', 'live/pad']);
+
+let _lastReconcileReport = null;
+
+function _streamKey(app, stream) {
+  return `${app}/${stream}`;
+}
+
+// 解析 ZLM 流 key（支持 vhost/app/stream 或 app/stream）为 app/stream
+function _parseZlmKey(key) {
+  if (!key) return null;
+  const parts = String(key).split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const stream = parts.pop();
+  const app = parts.pop();
+  return _streamKey(app, stream);
+}
+
+// 孤儿流删除：按 originType 选 delStreamPusherProxy（推流/转推）或通用 delStreamProxy（拉流代理）
+async function _killOrphanStream(m) {
+  const key = m.key || _streamKey(m.app, m.stream);
+  const ot = m.originType;
+  if (ot === 1 || ot === 2) {
+    await _zlm.delStreamPusherProxy({ key });
+  } else {
+    await _zlm.delStreamProxy({ key });
+  }
+}
+
+// 依据房间持久化状态推导"声明应存在"的 ZLM 入流集合（app/stream -> 元数据）
+function buildExpectedStreams() {
+  const expected = new Map();
+  for (const room of store.list()) {
+    const isLive = room.status === 'live';
+    const isReady = room.status === 'ready';
+    if (!isLive && !isReady) continue;
+    const key = _streamKey('live', room.stream);
+    if (isLive && room.source?.mode === 'pull') {
+      expected.set(key, { roomId: room.id, kind: 'pull-proxy', scope: 'source', room });
+    } else if (isLive && room.source?.mode === 'push') {
+      // 外部编码器推流，平台无法自动重挂，缺失仅记为 drift
+      expected.set(key, { roomId: room.id, kind: 'push-source', scope: 'source', room });
+    }
+    // 垫片出版 live/<stream>：ready 房间常驻；live 房间仅 fillerActive 兜底时存在（F5）
+    const fillerActive = isReady || (isLive && room.fillerActive);
+    if (fillerActive && room.filler && !expected.has(key)) {
+      expected.set(key, { roomId: room.id, kind: 'filler', scope: 'filler', room });
+    }
+    if (isLive && room.transcode?.active) {
+      expected.set(_streamKey('live', `${room.stream}_tc`), { roomId: room.id, kind: 'transcode', scope: 'transcode', room });
+    }
+    // 转发(pusher-proxy)出版 live/<stream> 或 live/<stream>_tc，纳入期望避免激进模式误杀（F3）
+    for (const fk of (room.forwardKeys || [])) {
+      const fkey = _parseZlmKey(fk.key);
+      if (fkey) expected.set(fkey, { roomId: room.id, kind: 'pusher-proxy', scope: 'forward', room });
+    }
+  }
+  return expected;
+}
+
+// ZLM 侧对账：重挂缺失的声明流（幂等），检测孤儿流（保守清理）。
+async function reconcileZlm(expected) {
+  const list = await _zlm.getMediaList();
+  const actual = Array.isArray(list?.data) ? list.data : [];
+  const actualKeys = new Set(actual.map((m) => _streamKey(m.app, m.stream)));
+  const missing = [];
+  const reattached = [];
+  const orphan = [];
+  const orphanKilled = [];
+  const aggressive = process.env.RECONCILE_AGGRESSIVE_CLEANUP === 'true';
+
+  // 期望存在但 ZLM 没有 → 幂等重挂（复用 4.1 基座）
+  for (const [key, info] of expected) {
+    if (actualKeys.has(key)) continue;
+    if (info.kind === 'pull-proxy') {
+      try {
+        const { type, url } = info.room.source;
+        const rtpType = type === 'rtsp' ? (info.room.source.rtpType ?? 0) : undefined;
+        await _zlm.addStreamProxy({
+          app: 'live', stream: info.room.stream, url,
+          ...(rtpType !== undefined ? { rtp_type: rtpType } : {}),
+        });
+        reattached.push(key);
+      } catch (e) {
+        missing.push({ key, kind: info.kind, error: e.message });
+      }
+    } else if (info.kind === 'transcode') {
+      // 转码是 ffmpeg job，统一交由 reconcileFfmpeg 派发，避免 ZLM 轴+ffmpeg 轴双派发（F4）
+      missing.push({ key, kind: info.kind, scope: 'transcode', type: 'drift', severity: 'medium', note: '由 ffmpeg 轴补发' });
+    } else {
+      // push-source / filler 等缺失：无自动重挂手段，记 drift（severity 标记供报告/前端）
+      missing.push({ key, kind: info.kind, scope: info.scope || 'stream', type: 'drift', severity: 'medium' });
+    }
+  }
+
+  // ZLM 实际存在但不在期望集合（且非系统流 / 非其他 app）→ 孤儿
+  for (const m of actual) {
+    const key = _streamKey(m.app, m.stream);
+    if (expected.has(key)) continue;
+    if (RECONCILE_SYSTEM_STREAMS.has(key)) continue;
+    if (m.app && m.app !== 'live') continue; // 仅管 live app，避免误伤其他 app 的流
+    // ZLM 字段为 camelCase（见 monitor.js:85-87），错误字段名会导致 readers 恒为 0 / kind 误判（F1/F2）
+    const readers = m.readerCount ?? m.totalReaderCount ?? 0;
+    const ot = m.originType;
+    const kind = (ot === 3 || ot === 4 || ot === 5) ? 'pull-proxy' // rtmp/rtsp/hls 拉流代理
+      : (ot === 1 || ot === 2) ? 'push' // rtmp/rtsp 推流（外部编码器 / 转推）
+      : 'unknown';
+    const entry = { key, kind, readers, scope: 'zlm', severity: readers > 0 ? 'high' : 'medium' };
+    if (readers > 0) {
+      orphan.push(entry); // 有观看者，默认只标记不杀（NFR-AVAIL-01 零黑屏）
+    } else if (aggressive) {
+      try {
+        await _killOrphanStream(m);
+        orphanKilled.push(key);
+      } catch (e) {
+        entry.error = e.message;
+        orphan.push(entry);
+      }
+    } else {
+      orphan.push(entry); // 保守：reader=0 也只标记不杀
+    }
+  }
+  return { actual: actual.length, missing, reattached, orphan, orphanKilled };
+}
+
+// ffmpeg 侧对账：确保声明 job 在跑（复用 4.1 adopt-aware），未声明 job 仅标记不杀（4.3 裁定）
+async function reconcileFfmpeg() {
+  const declared = [];
+  for (const room of store.list()) {
+    if (room.transcode?.active) declared.push({ name: `tc-${room.id}`, type: 'transcode', room });
+    if (room.switcher) declared.push({ name: `switcher-${room.id}`, type: 'switch', room });
+    if ((room.status === 'ready' && room.filler) || (room.fillerActive && room.filler)) {
+      declared.push({ name: `filler-${room.id}`, type: 'fake-live', room });
+    }
+  }
+  const declaredNames = new Set(declared.map((d) => d.name));
+  const notRunning = [];
+  const redispatched = [];
+  for (const d of declared) {
+    try {
+      const st = await _queryJobStatus(d.name);
+      if (st === 'running') {
+        _adoptJob(d.name, d.type); // 在跑则 adopt，避免重复派发
+      } else {
+        await restoreJob(d.name, d.type, async () => {
+          if (d.type === 'transcode') {
+            const t = await startTranscode(d.room);
+            store.update(d.room.id, { transcode: { ...d.room.transcode, active: true, ...t } });
+          } else if (d.type === 'switch') {
+            await startSwitcher(d.room, d.room.switcher);
+          } else if (d.type === 'fake-live') {
+            const extra = await startFiller(d.room);
+            store.update(d.room.id, extra);
+          }
+        });
+        redispatched.push(d.name);
+      }
+    } catch (e) {
+      notRunning.push({ name: d.name, error: e.message });
+    }
+  }
+  const orphan = listActiveJobs()
+    .filter((j) => !declaredNames.has(j.id))
+    .map((j) => ({ id: j.id, type: j.type }));
+  return { declared, running: declared.length - redispatched.length - notRunning.length, redispatched, notRunning, orphan };
+}
+
+// 录制对账（D1/F7）：确保录制态=声明态。live+record.active 应确保录制中；非 live 录制中则停录。
+// 录制不产生独立 ZLM 流，故不入 expected 集合，单独对账。
+async function reconcileRecords() {
+  const ensured = [];
+  const stopped = [];
+  const failures = [];
+  for (const room of store.list()) {
+    const rec = room.record;
+    const wantRec = room.status === 'live' && rec?.active;
+    try {
+      const st = await _zlm.isRecording({ app: 'live', stream: room.stream });
+      const recording = !!(st && st.data && st.data.recording);
+      if (wantRec && !recording) {
+        await _zlm.startRecord({ app: 'live', stream: room.stream });
+        ensured.push(room.stream);
+        if (!rec.recording) store.update(room.id, { record: { ...rec, recording: true } });
+      } else if (!wantRec && recording) {
+        await _zlm.stopRecord({ app: 'live', stream: room.stream });
+        stopped.push(room.stream);
+        if (rec && rec.recording) store.update(room.id, { record: { ...rec, recording: false } });
+      }
+    } catch (e) {
+      failures.push({ stream: room.stream, error: e.message });
+    }
+  }
+  return { ensured, stopped, failures };
+}
+
+// 主入口：对账 + 报告。幂等、可重复调用（FR-13 / NFR-REC-01）。
+let _reconciling = false;
+export async function reconcile() {
+  if (_reconciling) {
+    // 重入保护（R3 缓解）：周期对账与手动触发可能重叠，避免双派发
+    return _lastReconcileReport;
+  }
+  _reconciling = true;
+  try {
+    const expected = buildExpectedStreams();
+    const zlm = await reconcileZlm(expected);
+    const ffmpeg = await reconcileFfmpeg();
+    const records = await reconcileRecords();
+    const report = {
+      timestamp: new Date().toISOString(),
+      intervalMs: Number(process.env.RECONCILE_INTERVAL_MS || 30000),
+      aggressive: process.env.RECONCILE_AGGRESSIVE_CLEANUP === 'true',
+      zlm: {
+        expected: expected.size,
+        ...zlm,
+      },
+      ffmpeg,
+      records,
+    };
+    _lastReconcileReport = report;
+    return report;
+  } finally {
+    _reconciling = false;
+  }
+}
+
+export function getReconcileReport() {
+  return _lastReconcileReport;
+}
+
+let _reconcileTimer = null;
+// 周期对账（默认 30s）。幂等：HMR / 多次调用不会叠加定时器。
+export function startReconcileLoop(intervalMs) {
+  if (_reconcileTimer) return;
+  const ms = intervalMs ?? Number(process.env.RECONCILE_INTERVAL_MS || 30000);
+  _reconcileTimer = setInterval(() => {
+    reconcile().catch((e) => console.error('[reconcile] 周期对账失败:', e.message));
+  }, ms);
+  if (typeof _reconcileTimer.unref === 'function') _reconcileTimer.unref();
+}
+export function stopReconcileLoop() {
+  if (_reconcileTimer) { clearInterval(_reconcileTimer); _reconcileTimer = null; }
 }
 
 // ============ 拉源/假直播/转推/转码 启停（沿用现有逻辑）============
