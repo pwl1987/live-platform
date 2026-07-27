@@ -115,7 +115,9 @@ jobs:
       ZLM_WEBRTC_PORT: 8000
       ZLM_SRT_PORT: 10080
       SERVER_IP: 127.0.0.1
-      WEB_PASSWORD: admin123
+      # 必须 >=12 位：web 的 env 明文密码模式要求长度 >=12，否则被忽略并生成随机密码，
+      # 导致冒烟脚本用 admin123 登录 401。此值与 scripts/e2e-smoke.sh 的登录取值一致。
+      WEB_PASSWORD: E2eAdmin123456
       STORE_DRIVER: json
     steps:
       - uses: actions/checkout@v4
