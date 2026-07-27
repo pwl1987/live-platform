@@ -3,6 +3,7 @@
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { runJob } from './job-runner.js';
 import { discoverRunningJobs } from './reaper.js';
@@ -188,8 +189,10 @@ export function startServer() {
   return server;
 }
 
-// 直接以 node server.js 运行时启动（被测试 import 时不自动启动）
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.url)) {
+// 直接以 node server.js 运行时启动（被测试 import 时不自动启动）。
+// 注意：import.meta.url 是 file:// URL，必须用 fileURLToPath 还原为真实路径再比对，
+// 否则 path.resolve(import.meta.url) 不会剥离 file:// 前缀，判定恒为 false，服务永不监听。
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   startServer();
 }
 
