@@ -10,6 +10,7 @@ echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 import api from '../api';
 import { useUiStore } from '../stores/uiStore';
 import { cssVar } from '../theme/cssVar';
+import ReconcilePanel from '../components/ReconcilePanel';
 
 function fmtBytes(b: number) {
   if (!b) return '0';
@@ -87,6 +88,16 @@ export default function Dashboard() {
             </Col>
           ))}
         </Row>
+      </section>
+
+      {/* 对账 / 自愈：Story 4.2 报告 + 4.3 adopt-not-kill */}
+      <section className="lp-section">
+        <div className="lp-section-title">
+          <span className="lp-section-title__bar" />
+          对账 / 自愈
+          <span className="lp-section-title__hint">ZLM / ffmpeg 双轴漂移与孤儿 adopt-not-kill</span>
+        </div>
+        <ReconcilePanel compact />
       </section>
 
       {/* 业务层：容器与活跃流明细 */}

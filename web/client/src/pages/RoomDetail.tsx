@@ -7,6 +7,7 @@ import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRES
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
 import { useConfigStore, resolvePlayBase } from '../stores/configStore';
 import { useRoomStore } from '../stores/roomStore';
+import ReconcilePanel from '../components/ReconcilePanel';
 
 const STATUS_META: any = {
   pending: { label: '未开始', color: 'default', dot: 'pending', text: 'var(--lp-text-secondary)', desc: '房间已创建，等待配置就绪' },
@@ -96,6 +97,7 @@ export default function RoomDetail() {
         { key: 'delay', label: '延时播出', children: <DelayTab roomId={room.id} stream={room.stream} delay={room.delay} /> },
         { key: 'audio', label: '音频处理', children: <AudioTab roomId={room.id} stream={room.stream} audio={room.audio} /> },
         { key: 'switcher', label: '紧急切播', children: <SwitcherTab roomId={room.id} stream={room.stream} switcher={room.switcher} /> },
+        { key: 'reconcile', label: '对账', children: <ReconcilePanel roomId={room?.id} stream={room?.stream} /> },
       ]} />
     </div>
   );

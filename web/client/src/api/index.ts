@@ -99,5 +99,10 @@ export const api = {
     cut: (id: string, target: number) => http.post(`/rooms/${id}/switcher/cut`, { target }),
     state: (id: string) => http.get(`/rooms/${id}/switcher/state`),
   },
+  // 对账 / 自愈（Story 4.2 / 4.3）：双轴报告 + 手动触发（AD-4 鉴权）
+  reconcile: {
+    get: () => http.get('/reconcile'),
+    trigger: () => http.post('/reconcile'),
+  },
 };
 export default api;
