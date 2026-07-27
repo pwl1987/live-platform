@@ -2,7 +2,7 @@
 // 归一化：loudnorm（EBU R128）/ dynaudnorm / compand，实时单遍模式
 // 监控：ebur128 滤镜输出 → 解析 → SSE/WebSocket 推前端
 // P2: 加重试 / 超时 / 容器存在检查 / keepalive
-import { createAndStart, removeContainer } from './docker-orchestrator.js';
+import { dispatchJob, cancelJobDispatch } from './job-dispatch.js';
 import { spawn } from 'child_process';
 import { loadRuntime, saveRuntime, deleteRuntime } from './runtime-store.js';
 
@@ -39,7 +39,7 @@ export async function startAudioNormalize(roomStream, cfg) {
   const cmd = ['-i', src, '-c:v', 'copy', '-af', filter,
     '-c:a', 'aac', '-ar', String(cfg.ar || 48000), '-ac', String(cfg.channels || 2),
     '-f', 'flv', out];
-  const result = await createAndStart({ name: `audio-${roomStream}`, cmd });
+  const result = await dispatchJob({ type: 'audio', name: `audio-${roomStream}`, cmd });
   const all = loadRuntime('audio', {});
   all[roomStream] = { containerId: result.id, outputStream: `${roomStream}_audio`, config: cfg, startedAt: new Date().toISOString() };
   saveRuntime('audio', all);
@@ -47,7 +47,7 @@ export async function startAudioNormalize(roomStream, cfg) {
 }
 
 export async function stopAudioNormalize(roomStream) {
-  await removeContainer(`audio-${roomStream}`).catch(() => { });
+  await cancelJobDispatch(`audio-${roomStream}`).catch(() => { });
   const all = loadRuntime('audio', {});
   if (all[roomStream]) {
     delete all[roomStream];

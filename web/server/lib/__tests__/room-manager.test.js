@@ -8,19 +8,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers;
-let dispatchCalls, cancelCalls, createCalls, removeCalls, zlmCalls;
+let dispatchCalls, cancelCalls, createCalls, zlmCalls;
 let tmp;
 
 function injectFakes() {
   dispatchCalls = [];
   cancelCalls = [];
   createCalls = [];
-  removeCalls = [];
   zlmCalls = [];
   const fakeDispatch = async (job) => { dispatchCalls.push(job); return { id: job.name }; };
   const fakeCancel = async (key) => { cancelCalls.push(key); return {}; };
-  const fakeCreate = async (spec) => { createCalls.push(spec); return { id: spec.name }; };
-  const fakeRemove = async (key) => { removeCalls.push(key); return {}; };
   const fakeZlm = {
     getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: true } }; },
     addStreamProxy: async () => { zlmCalls.push('addStreamProxy'); return { data: { key: 'k' } }; },
@@ -32,7 +29,7 @@ function injectFakes() {
     startRecord: async () => { zlmCalls.push('startRecord'); return {}; },
     stopRecord: async () => { zlmCalls.push('stopRecord'); return {}; },
   };
-  __setDeps({ zlm: fakeZlm, dispatchJob: fakeDispatch, cancelJobDispatch: fakeCancel, createAndStart: fakeCreate, removeContainer: fakeRemove, probeStream: async () => { }, detectContent: async () => ({ reasons: [] }) });
+  __setDeps({ zlm: fakeZlm, dispatchJob: fakeDispatch, cancelJobDispatch: fakeCancel, probeStream: async () => { }, detectContent: async () => ({ reasons: [] }) });
 }
 
 function makeRoom(opts = {}) {
@@ -111,9 +108,9 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     await rooms.ready(room.id);
     await rooms.start(room.id);
     rooms.update(room.id, { transcode: { active: true } });
-    removeCalls.length = 0;
+    cancelCalls.length = 0;
     await fallbackToFiller(room.id);
-    assert.ok(removeCalls.includes(`tc-${room.id}`), '应暂停 tc-<id> 转码容器');
+    assert.ok(cancelCalls.includes(`tc-${room.id}`), '应暂停 tc-<id> 转码（cancelJobDispatch）');
   });
 
   test('resumeFromFiller：主源恢复后停垫片、重启主源，fillerActive=false（FR-9.4）', async () => {
@@ -147,12 +144,12 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     await rooms.ready(room.id);
     await rooms.start(room.id);
     rooms.update(room.id, { transcode: { type: 'libx264', active: true } });
-    removeCalls.length = 0;
+    cancelCalls.length = 0;
     await fallbackToFiller(room.id);
-    assert.ok(removeCalls.includes(`tc-${room.id}`), '兜底应暂停 tc-<id> 转码');
-    createCalls.length = 0;
+    assert.ok(cancelCalls.includes(`tc-${room.id}`), '兜底应暂停 tc-<id> 转码（cancelJobDispatch）');
+    dispatchCalls.length = 0;
     await resumeFromFiller(room.id);
-    assert.ok(createCalls.some((c) => c.name === `tc-${room.id}`), '恢复应重启转码 tc-<id>');
+    assert.ok(dispatchCalls.some((c) => c.name === `tc-${room.id}` && c.type === 'transcode'), '恢复应重启转码 tc-<id>');
     assert.equal(rooms.get(room.id).fillerActive, false);
   });
 });

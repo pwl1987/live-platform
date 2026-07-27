@@ -21,10 +21,8 @@ function makeFakeServer({ closeNeverCallsBack = false } = {}) {
 const noopLogger = { info() {}, warn() {}, error() {} };
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
-test('shutdown 停收新连接并清理每个 managed 容器', async () => {
+test('shutdown 停收新连接并进入关闭态（managed 容器由常驻 ffmpeg 服务 adopt，不再由 web 清理）', async () => {
   const server = makeFakeServer();
-  const removed = [];
-  let listed = false;
   const origExit = process.exit;
   process.exit = () => {};
   try {
@@ -32,17 +30,11 @@ test('shutdown 停收新连接并清理每个 managed 容器', async () => {
       server,
       logger: noopLogger,
       attachSignals: false,
-      deps: {
-        listManagedContainers: async () => { listed = true; return [{ name: 'lp-a' }, { name: 'lp-b' }]; },
-        removeContainer: async (n) => { removed.push(n); return true; },
-      },
     });
     assert.equal(isShuttingDown(), false, '初始未关闭');
     await shutdown('SIGTERM');
     await tick();
     assert.equal(server._close, true, '应调用 server.close 停止接受新连接');
-    assert.equal(listed, true, '应列举 managed 容器');
-    assert.deepEqual([...removed].sort(), ['lp-a', 'lp-b'], '应清理每个 managed 容器');
     assert.equal(isShuttingDown(), true, 'shutdown 后应标记 shuttingDown');
   } finally {
     process.exit = origExit;
@@ -58,7 +50,7 @@ test('shutdown 幂等：重复调用只触发一次 close', async () => {
       server,
       logger: noopLogger,
       attachSignals: false,
-      deps: { listManagedContainers: async () => [], removeContainer: async () => true },
+
     });
     await shutdown('SIGTERM');
     await shutdown('SIGTERM');
@@ -79,7 +71,7 @@ test('超时时强制断开连接（closeAllConnections）', async () => {
       logger: noopLogger,
       attachSignals: false,
       timeoutMs: 30,
-      deps: { listManagedContainers: async () => [], removeContainer: async () => true },
+
     });
     await shutdown('SIGTERM');
     // close 永不回调 → 超时后应强制断开

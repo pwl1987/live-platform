@@ -54,7 +54,7 @@ export default function Dashboard() {
     { title: 'CPU', value: host.cpu.usage.toFixed(1), suffix: '%', color: cssVar('--lp-primary', '#3b82f6'), hist: cpuHist, sub: `${host.cpu.cores}核` },
     { title: '内存', value: host.memory.usage.toFixed(1), suffix: '%', color: cssVar('--lp-success', '#10b981'), hist: memHist, sub: `${fmtBytes(host.memory.used)}/${fmtBytes(host.memory.total)}` },
     { title: '活跃流', value: streams.totalStreams, suffix: '', color: cssVar('--lp-accent', '#8b5cf6'), sub: `${totalViewers} 观众` },
-    { title: '带宽', value: fmtBytes(totalBw), suffix: '/s', color: cssVar('--lp-warning', '#f59e0b'), sub: `${containers.length} 容器` },
+    { title: '带宽', value: fmtBytes(totalBw), suffix: '/s', color: cssVar('--lp-warning', '#f59e0b'), sub: `${containers.length} 任务` },
   ];
 
   return (
@@ -66,7 +66,7 @@ export default function Dashboard() {
         <div className="lp-section-title">
           <span className="lp-section-title__bar" />
           资源层
-          <span className="lp-section-title__hint">主机与容器实时负载</span>
+          <span className="lp-section-title__hint">主机与 ffmpeg 服务实时负载</span>
         </div>
         <Row gutter={[12, 12]}>
           {stats.map((s) => (
@@ -94,17 +94,15 @@ export default function Dashboard() {
         <div className="lp-section-title">
           <span className="lp-section-title__bar" />
           业务层
-          <span className="lp-section-title__hint">容器与活跃流明细</span>
+          <span className="lp-section-title__hint">ffmpeg 任务与活跃流明细</span>
         </div>
         <Row gutter={[12, 12]}>
           <Col xs={24} lg={10}>
-            <Card title="容器资源" size="small" className="lp-content-card">
+            <Card title="ffmpeg 服务 / 活跃任务" size="small" className="lp-content-card">
               <Table size="small" rowKey="name" pagination={false} dataSource={containers} columns={[
-                { title: '容器', dataIndex: 'name', width: 80, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
+                { title: '名称', dataIndex: 'name', width: 120, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
+                { title: '类型', dataIndex: 'type', width: 80, render: (t: string) => <span style={{ fontSize: 11, color: 'var(--lp-text-dim)' }}>{t}</span> },
                 { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => <span className={`lp-status-dot ${s === 'running' ? 'live' : 'ended'}`} style={{ width: 6, height: 6 }} /> },
-                { title: 'CPU', dataIndex: 'cpuPercent', width: 60, render: (v: number) => <span style={{ fontSize: 12, color: v > 50 ? 'var(--lp-warning)' : 'var(--lp-text)' }}>{v.toFixed(0)}%</span> },
-                { title: '内存', render: (_: any, r: any) => <span style={{ fontSize: 12 }}>{fmtBytes(r.memory)}</span> },
-                { title: '网速', render: (_: any, r: any) => <span style={{ fontSize: 12, color: 'var(--lp-text-dim)' }}>↓{fmtBytes(r.networkRx)}</span> },
               ]} />
             </Card>
           </Col>

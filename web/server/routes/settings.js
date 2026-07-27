@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import * as zlm from '../lib/zlm-client.js';
 import * as monitor from '../lib/monitor.js';
-import { listManagedContainers } from '../lib/docker-orchestrator.js';
+import { listActiveJobs } from '../lib/job-dispatch.js';
 import { auth as authMgr } from '../lib/auth-manager.js';
 import { listAudit, clearAudit, logAudit } from '../lib/audit.js';
 import { getTuning, getTuningDetail } from '../lib/tuning.js';
@@ -13,7 +13,7 @@ router.use(auth);
 
 router.get('/health', async (req, res) => res.json(await zlm.healthCheck()));
 router.get('/dashboard', async (req, res) => { try { res.json(await monitor.getDashboard()); } catch (e) { res.status(500).json({ error: e.message }); } });
-router.get('/ffmpeg-containers', async (req, res) => res.json(await listManagedContainers()));
+router.get('/ffmpeg-containers', async (req, res) => res.json(await listActiveJobs()));
 
 // token 白名单配置
 router.get('/auth', (req, res) => res.json(authMgr.getConfig()));

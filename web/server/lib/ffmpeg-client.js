@@ -217,3 +217,25 @@ export function getCapabilities({ sock = DEFAULT_SOCK, retries = 0 } = {}) {
     connect();
   });
 }
+
+// 健康检查：探 ffmpeg 服务 socket 可达（替代 pingDocker，FR-4.4 / AC-8）。
+// 返回 { ok, error? }；不可达时 ok:false（不抛错，供 health 端点判定降级）。
+export function checkFfmpegService({ sock = DEFAULT_SOCK, timeoutMs = 2000 } = {}) {
+  return new Promise((resolve) => {
+    const socket = net.connect(sock);
+    const to = setTimeout(() => {
+      socket.destroy();
+      resolve({ ok: false, error: 'timeout' });
+    }, timeoutMs);
+    socket.on('connect', () => {
+      clearTimeout(to);
+      socket.destroy();
+      resolve({ ok: true });
+    });
+    socket.on('error', () => {
+      clearTimeout(to);
+      socket.destroy();
+      resolve({ ok: false, error: 'unreachable' });
+    });
+  });
+}

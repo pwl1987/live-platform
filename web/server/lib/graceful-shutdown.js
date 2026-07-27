@@ -1,7 +1,6 @@
 // 优雅关闭：收到 SIGTERM/SIGINT 时停收新请求→排空在途→清理本实例创建的 lp-* 容器
 // 抽成独立模块以便单元测试（注入 server + docker 依赖 + logger）
 import { logger as defaultLogger } from './logger.js';
-import { listManagedContainers, removeContainer } from './docker-orchestrator.js';
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -10,8 +9,6 @@ const DEFAULT_TIMEOUT_MS = 15000;
  * @param {object} opts
  * @param {import('http').Server} opts.server          需关闭的 server
  * @param {object} [opts.deps]                          依赖注入（测试可用 fake）
- * @param {() => Promise<Array<{name:string}>>} [opts.deps.listManagedContainers]
- * @param {(name:string) => Promise<boolean>} [opts.deps.removeContainer]
  * @param {object} [opts.logger]                        pino logger（默认统一 logger）
  * @param {number} [opts.timeoutMs]                    优雅关闭超时（默认 15s）
  * @param {boolean} [opts.attachSignals=true]          是否监听 SIGTERM/SIGINT
@@ -26,9 +23,6 @@ export function installGracefulShutdown(opts) {
     attachSignals = true,
   } = opts;
 
-  const listManaged = deps.listManagedContainers || listManagedContainers;
-  const removeManaged = deps.removeContainer || removeContainer;
-
   // 跟踪活跃连接，便于超时强制断开
   const sockets = new Set();
   server.on('connection', (socket) => {
@@ -37,22 +31,6 @@ export function installGracefulShutdown(opts) {
   });
 
   let shuttingDown = false;
-
-  async function cleanupContainers() {
-    try {
-      const containers = await listManaged();
-      logger.info({ count: containers.length }, '[shutdown] 清理 managed 容器');
-      await Promise.all(
-        containers.map((c) =>
-          removeManaged(c.name).catch((e) =>
-            logger.warn({ name: c.name, err: e.message }, '[shutdown] 清理容器失败')
-          )
-        )
-      );
-    } catch (e) {
-      logger.error({ err: e.message }, '[shutdown] 列举容器失败');
-    }
-  }
 
   async function shutdown(signal = 'SIGTERM') {
     if (shuttingDown) return;
@@ -79,7 +57,6 @@ export function installGracefulShutdown(opts) {
     server.close(async () => {
       clearTimeout(forceTimer);
       clearTimeout(hardTimer);
-      await cleanupContainers();
       logger.info('[shutdown] 优雅关闭完成');
       process.exit(0);
     });

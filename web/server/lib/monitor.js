@@ -1,16 +1,12 @@
 // 系统资源监控
 // 1. 宿主机资源（CPU/内存/磁盘/网络）
-// 2. 容器级资源（通过 docker stats API）
+// 2. ffmpeg 服务资源（经 ffmpeg-client.checkFfmpegService，绝不直连 docker.sock，AD-7 / NFR-SEC-01）
 // 3. 流级统计（通过 ZLM getStatistic + getMediaList）
 import os from 'os';
 import fs from 'fs';
-import axios from 'axios';
 import * as zlm from './zlm-client.js';
-
-const PROXY_URL = process.env.DOCKER_PROXY_URL;
-if (!PROXY_URL) {
-  throw new Error('[monitor] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。');
-}
+import { checkFfmpegService } from './ffmpeg-client.js';
+import { listActiveJobs } from './job-dispatch.js';
 
 // 读取 /proc/stat 计算 CPU 使用率（需要上一次采样）
 let lastCpu = null;
@@ -53,39 +49,23 @@ export function getHostStats() {
   };
 }
 
-// 经 docker-socket-proxy 的 stats API 获取容器资源
-// 不用流式，用 stream=false 一次性返回
-async function getContainerStats(name) {
-  try {
-    const res = await axios.get(`${PROXY_URL}/containers/${name}/stats?stream=false`, { timeout: 5000 });
-    const d = res.data;
-    // 计算 CPU%
-    const cpuDelta = d.cpu_stats.cpu_usage.total_usage - d.precpu_stats.cpu_usage.total_usage;
-    const sysDelta = d.cpu_stats.system_cpu_usage - d.precpu_stats.system_cpu_usage;
-    const ncpus = d.cpu_stats.online_cpus || os.cpus().length;
-    const cpuPct = sysDelta > 0 ? (cpuDelta / sysDelta) * ncpus * 100 : 0;
-    // 内存
-    const mem = d.memory_stats.usage || 0;
-    const memLimit = d.memory_stats.limit || 0;
-    return {
-      name: d.name,
-      status: d.name ? 'running' : 'unknown',
-      cpuPercent: cpuPct,
-      memory: mem,
-      memoryLimit: memLimit,
-      memoryPercent: memLimit > 0 ? (mem / memLimit) * 100 : 0,
-      networkRx: d.networks?.eth0?.rx_bytes || 0,
-      networkTx: d.networks?.eth0?.tx_bytes || 0,
-    };
-  } catch (e) {
-    return { name, status: 'error', error: e.message };
-  }
-}
-
-// 获取我们关心的容器资源
+// ffmpeg 服务健康 + 活跃 job（替代原 docker-socket-proxy 容器级 stats，Story 2.1）
+// 不直连 docker.sock；ffmpeg 服务不可用时 status=error（fail-fast 由 checkFfmpegService 返回）。
 export async function getContainersStats() {
-  const names = ['zlm', 'live-web'];
-  return Promise.all(names.map(getContainerStats));
+  const ffmpeg = await checkFfmpegService();
+  const services = [{
+    name: 'ffmpeg-service',
+    status: ffmpeg.ok ? 'running' : 'error',
+    type: 'service',
+    error: ffmpeg.ok ? '' : (ffmpeg.error || 'unreachable'),
+  }];
+  const jobs = listActiveJobs().map((j) => ({
+    name: j.id,
+    status: j.status || 'running',
+    type: j.type || 'unknown',
+    error: '',
+  }));
+  return [...services, ...jobs];
 }
 
 // 流级统计（ZLM）

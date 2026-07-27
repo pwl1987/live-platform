@@ -1,7 +1,7 @@
 services:
   # ========== ffmpeg 常驻服务（ffmpeg-as-a-Service，Story 2.2）==========
   # 替代“每次转码临时起容器”：常驻进程经 Unix Domain Socket 收 job 并 spawn ffmpeg。
-  # 注意：docker-socket-proxy / docker-orchestrator 仍保留（M3 迁移安全），待 2.3/2.1 再切换。
+  # 注意：docker-socket-proxy / docker-orchestrator 已随 Story 2.1 删除（M3 迁移完成）；web 不再经 docker.sock 编排，统一经 ffmpeg 服务 Unix Socket 派 job（AD-7 / NFR-SEC-01）。
   ffmpeg:
     build: ./ffmpeg
     image: live-platform-ffmpeg:latest
@@ -74,35 +74,6 @@ services:
           cpus: "2.0"
           memory: 1G
 
-  # ========== Docker Socket 只读代理（E-01 收敛：禁止 web 直连 raw docker.sock）==========
-  docker-socket-proxy:
-    build: ./docker/docker-socket-proxy
-    image: live-platform-docker-socket-proxy:latest   # 本地构建（原 tecnativa/docker-socket-proxy:0.1.8 镜像源不可达，改为本地构建，见 ./docker/docker-socket-proxy）
-    container_name: docker-socket-proxy
-    restart: always
-    environment:
-      CONTAINERS: 1          # 主开关：开放 /containers 路由组
-      CONTAINERS_CREATE: 1   # 创建（假直播/插播/转码等）
-      CONTAINERS_START: 1    # 启动
-      CONTAINERS_STOP: 1     # 停止
-      CONTAINERS_DELETE: 1   # 删除（removeContainer force）
-      CONTAINERS_INSPECT: 1  # 状态查询
-      CONTAINERS_LIST: 1     # listManagedContainers + monitor
-      CONTAINERS_STATS: 1    # monitor 容器资源
-      IMAGES: 1              # 主开关
-      IMAGES_LIST: 1         # 镜像列表
-      GET: 1                 # 默认已开，显式声明
-      POST: 1                # create/start 走 POST
-      DELETE: 1              # removeContainer 走 DELETE
-      # 其余全部默认 0（exec/volumes/networks/info/system/swarm... 一律拒绝）
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro   # 代理侧只读挂载
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:2375/containers/json || exit 1"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
 
   # ========== Web 控制台（React + Node.js 合一）==========
   web:
@@ -151,15 +122,12 @@ services:
       # 存储后端：sqlite（默认，better-sqlite3 高性能同步绑定）| json（未显式设 env 且 sqlite 不可用时自动回退）
       - STORE_DRIVER=${STORE_DRIVER:-sqlite}
       - SQLITE_PATH=${SQLITE_PATH:-/app/data/store.db}
-      # 宿主机路径（供 docker-orchestrator 创建 ffmpeg 容器时挂载用）
+      # 宿主机路径（web 读取 ffmpeg 服务落盘产物用，如质检探针输出；ffmpeg 服务侧也引用）
       - HOST_MEDIA_PATH=${HOST_MEDIA_PATH:-/home/ubuntu/live-platform/media}
       - HOST_RECORD_PATH=${HOST_RECORD_PATH:-/home/ubuntu/live-platform/data/record}
       - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
-      - DOCKER_NETWORK=live-platform_default
       # ===== 2-2 ffmpeg-as-a-Service：web 经此 socket 派 job（AD-7 禁止回退 raw docker.sock）=====
       - FFMPEG_SOCK_PATH=/run/ffmpeg/ffmpeg.sock
-      # E-01：经 docker-socket-proxy 暴露受限 Docker API，禁止挂载 raw socket
-      - DOCKER_PROXY_URL=http://docker-socket-proxy:2375
     # ===== 2-1 容器资源限额（NFR-RES-01）：web 控制台限制，避免单服务吃满宿主 =====
     deploy:
       resources:
@@ -174,8 +142,6 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
-      docker-socket-proxy:
-        condition: service_started
       zlm:
         condition: service_started
       ffmpeg:

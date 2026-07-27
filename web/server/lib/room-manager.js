@@ -2,7 +2,6 @@
 // pending(未开始) → ready(预直播/推垫片) → live(直播中) → ended(已结束)
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
-import { createAndStart, removeContainer } from './docker-orchestrator.js';
 import { dispatchJob, cancelJobDispatch } from './job-dispatch.js';
 import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
@@ -33,16 +32,12 @@ function clearContentAnomaly(id) {
 let _zlm = zlm;
 let _dispatchJob = dispatchJob;
 let _cancelJobDispatch = cancelJobDispatch;
-let _createAndStart = createAndStart;
-let _removeContainer = removeContainer;
 let _probeStream = safeProbeStream;
 let _detectContent = detectContentAnomaly;
 export function __setDeps(deps = {}) {
   if (deps.zlm) _zlm = deps.zlm;
   if (deps.dispatchJob) _dispatchJob = deps.dispatchJob;
   if (deps.cancelJobDispatch) _cancelJobDispatch = deps.cancelJobDispatch;
-  if (deps.createAndStart) _createAndStart = deps.createAndStart;
-  if (deps.removeContainer) _removeContainer = deps.removeContainer;
   if (deps.probeStream) _probeStream = deps.probeStream;
   if (deps.detectContent) _detectContent = deps.detectContent;
 }
@@ -50,8 +45,6 @@ export function __resetDeps() {
   _zlm = zlm;
   _dispatchJob = dispatchJob;
   _cancelJobDispatch = cancelJobDispatch;
-  _createAndStart = createAndStart;
-  _removeContainer = removeContainer;
   _probeStream = safeProbeStream;
   _detectContent = detectContentAnomaly;
 }
@@ -299,7 +292,7 @@ async function startTranscode(room) {
     ar: tc.ar || 0,
   });
   if (tc.customArgs) cmd.push(...tc.customArgs.split(' ').filter(Boolean));
-  const result = await _createAndStart({ name: `tc-${room.id}`, cmd });
+  const result = await _dispatchJob({ type: 'transcode', name: `tc-${room.id}`, cmd });
   return { containerId: result.id, hwEncoder };
 }
 
@@ -387,7 +380,7 @@ export const rooms = {
     if (!room) throw new Error('房间不存在');
     if (feature === 'source') await stopSource(room), store.update(id, { source: { ...room.source, active: false, proxyKey: null } });
     else if (feature === 'forwards') await stopForwards(room), store.update(id, { forwardKeys: [] });
-    else if (feature === 'transcode') await _removeContainer(`tc-${id}`).catch(() => { }), store.update(id, { transcode: { ...room.transcode, active: false } });
+    else if (feature === 'transcode') await _cancelJobDispatch(`tc-${id}`).catch(() => { }), store.update(id, { transcode: { ...room.transcode, active: false } });
     else if (feature === 'record') await _zlm.stopRecord({ app: 'live', stream: room.stream }).catch(() => { });
     return store.get(id);
   },
@@ -496,7 +489,7 @@ export async function fallbackToFiller(id, meta = {}) {
   if (!room || room.status !== 'live' || room.fillerActive) return;
   // FR-9.3：兜底期间暂停转码，避免垫片被转码读回形成反馈环
   if (room.transcode?.active) {
-    await _removeContainer(`tc-${id}`).catch(() => { });
+    await _cancelJobDispatch(`tc-${id}`).catch(() => { });
     store.update(id, { transcode: { ...room.transcode, active: false } });
   }
   const extra = await startFiller(room);
@@ -534,7 +527,7 @@ async function stopAll(room) {
   await stopFiller(room);
   await stopSource(room);
   await stopForwards(room);
-  await _removeContainer(`tc-${room.id}`).catch(() => { });
+  await _cancelJobDispatch(`tc-${room.id}`).catch(() => { });
   // 清理延时/音频/切播编排容器
   await stopDelay(room.stream).catch(() => { });
   await stopAudioNormalize(room.stream).catch(() => { });

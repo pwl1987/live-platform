@@ -3,7 +3,7 @@
 // /health ：就绪探针，反映 ZLM 与 docker socket 可达性；任一不可达返回 503
 import { Router } from 'express';
 import { getServerConfig } from '../lib/zlm-client.js';
-import { pingDocker } from '../lib/docker-orchestrator.js';
+import { checkFfmpegService } from '../lib/ffmpeg-client.js';
 
 const router = Router();
 
@@ -24,9 +24,9 @@ router.get('/health', async (_req, res) => {
     checks.zlm = { ok: false, error: String(e.message || e) };
   }
 
-  // docker socket 可达性
-  const docker = await pingDocker();
-  checks.docker = docker.ok ? { ok: true } : { ok: false, error: docker.error };
+  // ffmpeg 服务可达性（替代 docker socket，FR-4.4 / AC-8）
+  const ffmpeg = await checkFfmpegService();
+  checks.docker = ffmpeg.ok ? { ok: true } : { ok: false, error: ffmpeg.error };
 
   const allOk = Object.values(checks).every((c) => c.ok);
   res.status(allOk ? 200 : 503).json({

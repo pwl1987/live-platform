@@ -3,7 +3,7 @@
 // Story 3-1：转码命令集中为可配置项（TRANSCODE_*，见 lib/tuning.js），
 //   支持硬件加速探测（vaapi/nvenc）失败回退软件 x264，GOP/超低延迟/CRF/码率控制。
 import { createCrudStore } from './store.js';
-import { dispatchJob, cancelJobDispatch, queryJobStatus, useJobSubmit } from './job-dispatch.js';
+import { dispatchJob, cancelJobDispatch, queryJobStatus } from './job-dispatch.js';
 import { getCapabilities } from './ffmpeg-client.js';
 import { buildOverlayFilter } from './overlay-manager.js';
 import { getTuning } from './tuning.js';
@@ -94,17 +94,15 @@ export async function detectHwAccel(preferred = 'auto') {
   if (preferred === 'nvenc') return 'h264_nvenc';
   if (preferred === 'vaapi') return 'h264_vaapi';
   // auto：探测「真正执行 ffmpeg 的容器」硬件加速能力（R3）。
-  // 服务路径优先问服务侧能力；服务不可达回退本地探测，保证 docker 回退路径行为等价。
-  if (useJobSubmit()) {
-    try {
-      const caps = await _getCapabilities({ retries: 0 });
-      const list = Array.isArray(caps?.hwaccels) ? caps.hwaccels : [];
-      if (list.includes('cuda')) return 'h264_nvenc';
-      if (list.includes('vaapi')) return 'h264_vaapi';
-      return null;
-    } catch {
-      // 服务不可达：落入下方本地探测回退
-    }
+  // 服务路径优先问服务侧能力；服务不可达回退本地探测（AD-7：ffmpeg 服务为唯一执行通道，无 docker 回退）。
+  try {
+    const caps = await _getCapabilities({ retries: 0 });
+    const list = Array.isArray(caps?.hwaccels) ? caps.hwaccels : [];
+    if (list.includes('cuda')) return 'h264_nvenc';
+    if (list.includes('vaapi')) return 'h264_vaapi';
+    return null;
+  } catch {
+    // 服务不可达：落入下方本地探测回退
   }
   if (await hasHwaccel('cuda')) return 'h264_nvenc';
   if (await hasHwaccel('vaapi')) return 'h264_vaapi';

@@ -2,13 +2,13 @@ import path from 'node:path';
 
 // 6-4 HOST_* 路径去硬编码 + AI-3 容器内路径集中：集中解析两类路径。
 //
-// 1) 宿主机绝对路径（HOST_*）：docker-orchestrator 经 docker.sock 动态创建 ffmpeg 容器时，
+// 1) 宿主机绝对路径（HOST_*）：ffmpeg 服务容器运行时，bind mount 的源必须是宿主机绝对路径。
 //    bind mount 的源必须是宿主机绝对路径（容器内路径无法跨容器挂载，见 CODEBUDDY.md 约定）。
 // 2) 容器内应用配置路径（CONFIG_*）：容器内进程读写的应用配置根，由 docker-compose 注入
 //    CONFIG_PATH=/app/config；quality-checker 等模块原先在本地以
 //    `process.env.CONFIG_PATH || '/app/config'` 硬编码，现同样收敛到此单一真相源。
 //
-// 此前这些路径散落在 docker-orchestrator.js / quality-checker.js 中以
+// 此前这些路径散落在编排层 / quality-checker.js 中以
 // `process.env.HOST_X || '/home/ubuntu/live-platform/...'` 形式硬编码回退（共 6+ 处）。
 // 现统一在此解析，单一真相源、可被环境变量整体或逐项覆盖。
 //

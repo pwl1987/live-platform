@@ -10,7 +10,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-qc-ut-'));
 process.env.CONFIG_PATH = dir;
 // AI-4: 同时隔离 HOST_CONFIG_PATH，避免回传卷写入真实 /home/ubuntu/... 造成 EACCES 环境假红
 process.env.HOST_CONFIG_PATH = dir;
+// Story 2.1: 质检输出落点改为 HOST_RECORD_PATH/quality（ffmpeg 服务 /record 可写、/config 只读，R1）
+process.env.HOST_RECORD_PATH = dir;
 fs.mkdirSync(path.join(dir, 'runtime', 'quality'), { recursive: true });
+fs.mkdirSync(path.join(dir, 'quality'), { recursive: true });
 
 let buildReport, parseRate, getProbeUrl, appendHistory, getHistory, runQualityCheck, getReport;
 before(async () => {
@@ -97,8 +100,8 @@ function makeRunOnce(mode) {
     get lastCmd() { return lastCmd; },
     impl: async ({ name, cmd }) => {
       lastCmd = cmd;
-      if (mode === 'throw') throw new Error('docker socket unavailable');
-      const hostDir = path.join(process.env.HOST_CONFIG_PATH || '/tmp', 'runtime', 'quality');
+      if (mode === 'throw') throw new Error('ffmpeg service unavailable');
+      const hostDir = path.join(process.env.HOST_RECORD_PATH || dir, 'quality');
       fs.mkdirSync(hostDir, { recursive: true });
       fs.writeFileSync(path.join(hostDir, `${name}.json`), JSON.stringify(PASS_RAW));
       return { status: 'exited' };
@@ -121,6 +124,6 @@ test('E5-int: runQualityCheck 正常路径 → ffprobe 命令构造、输出解�
 test('E5-int: runQualityCheck runOnce 抛错 → execStatus=error 降级且仍落盘', async () => {
   const stub = makeRunOnce('throw');
   const report = await runQualityCheck(iroom, () => {}, { runOnceImpl: stub.impl });
-  assert.equal(report.execStatus, 'error', 'docker 不可用时应为 error 降级');
+  assert.equal(report.execStatus, 'error', 'ffmpeg 服务不可用时应为 error 降级');
   assert.ok(getReport(iroom.id), '降级路径仍应落盘报告');
 });

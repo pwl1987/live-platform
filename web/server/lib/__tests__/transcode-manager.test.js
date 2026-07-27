@@ -87,8 +87,6 @@ test('detectHwAccel：显式值与回退语义', async () => {
 });
 
 test('detectHwAccel：auto 优先服务侧能力探测（R3）', async () => {
-  const saved = process.env.FFMPEG_JOB_SUBMIT;
-  process.env.FFMPEG_JOB_SUBMIT = 'true'; // 服务路径优先问服务侧能力
   try {
     setCapabilities(() => ({ hwaccels: ['cuda'] }));
     assert.equal(await detectHwAccel('auto'), 'h264_nvenc');
@@ -98,7 +96,6 @@ test('detectHwAccel：auto 优先服务侧能力探测（R3）', async () => {
     assert.equal(await detectHwAccel('auto'), null);
   } finally {
     setCapabilities(null);
-    process.env.FFMPEG_JOB_SUBMIT = saved;
   }
 });
 

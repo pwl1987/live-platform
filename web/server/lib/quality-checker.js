@@ -1,14 +1,14 @@
 // 一键信号质检（Story 5-1 / FR-F-11）
-// 复用 docker-orchestrator（在 ffmpeg 容器内跑 ffprobe），输出经挂载卷回传，
+// 复用 ffmpeg 服务（在 ffmpeg 容器内跑 ffprobe），输出经挂载卷回传，
 // 随后做五项质检：码流参数 / 视频量化 / 音频补全 / 质检探针 / 报告汇总。
 import fs from 'node:fs';
 import path from 'node:path';
-import { runOnce } from './docker-orchestrator.js';
-import { HOST_CONFIG_PATH, CONFIG_QUALITY_DIR } from './host-paths.js';
+import { dispatchJob, queryJobStatus } from './job-dispatch.js';
+import { HOST_RECORD_PATH, CONFIG_QUALITY_DIR } from './host-paths.js';
 
 // 容器内落盘目录统一由 host-paths.js 的 CONFIG_QUALITY_DIR 提供（AI-3 收敛，单一真相源）。
 const QUALITY_DIR = CONFIG_QUALITY_DIR;
-const QUALITY_HOST_DIR = path.join(HOST_CONFIG_PATH, 'runtime', 'quality');
+const QUALITY_HOST_DIR = path.join(HOST_RECORD_PATH, 'quality');
 
 const HISTORY_CAP = 50; // 每个房间最多保留最近 50 次质检快照
 
@@ -23,6 +23,27 @@ function historyPath(roomId) {
 function ensureDirs() {
   fs.mkdirSync(QUALITY_DIR, { recursive: true });
   fs.mkdirSync(QUALITY_HOST_DIR, { recursive: true });
+}
+
+// Story 2.1：质检探针改经常驻 ffmpeg 服务一次性 job（AD-7 禁 raw docker.sock）。
+// 替代原 docker-orchestrator.runOnce：派发 type:'probe' job，轮询至终态（done/error），
+// 输出落点改为 ffmpeg 服务可写挂载 /record/quality（规避 /config:ro，R1）。
+async function runOnceImpl({ name, cmd, timeoutMs = 30000 } = {}) {
+  const shellCmd = Array.isArray(cmd) ? cmd : ['sh', '-c', cmd];
+  const res = await dispatchJob({ type: 'probe', name, cmd: shellCmd, env: [], timeoutMs });
+  const id = res.id;
+  const deadline = Date.now() + timeoutMs;
+  let status = res.status;
+  while (status !== 'done' && status !== 'error' && status !== 'cancelled') {
+    if (Date.now() > deadline) return { status: 'error' };
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      status = await queryJobStatus(id);
+    } catch {
+      return { status: 'error' };
+    }
+  }
+  return { status: status === 'done' ? 'exited' : 'error' };
 }
 
 // 历史趋势：每次质检后追加精简快照（时间/综合态/健康分），上限 HISTORY_CAP
@@ -189,17 +210,17 @@ export function buildReport(room, url, raw, execStatus) {
 }
 
 // onProgress({ stage, message, percent }) 用于 SSE 实时推送
-// 第三参数 { runOnceImpl } 为可选依赖注入点（默认真实 runOnce，对接 docker-orchestrator）：
+// 第三参数 { runOnceImpl } 为可选依赖注入点（默认真实 runOnceImpl，经 ffmpeg 服务派发）：
 // 仅测试用，用于在不依赖 docker 守护进程的情况下验证端到端流程（命令构造→输出回传解析→落盘→降级）。
-export async function runQualityCheck(room, onProgress, { runOnceImpl = runOnce } = {}) {
+export async function runQualityCheck(room, onProgress, { runOnceImpl = runOnceImpl } = {}) {
   const emit = (stage, message, percent) => {
     if (onProgress) onProgress({ stage, message, percent });
   };
   ensureDirs();
   emit('queued', `已加入质检队列：${room.name || room.id}`, 10);
   const url = getProbeUrl(room);
-  const name = `q-${room.id}`;
-  const outFile = `/out/${name}.json`;
+  const name = `q-${room.id}-${Date.now().toString(36)}`;
+  const outFile = `/record/quality/${name}.json`;
   const cmd = `ffprobe -v error -print_format json -show_format -show_streams -show_error -of json "${url}" > "${outFile}" 2>&1`;
 
   let report;

@@ -1,6 +1,6 @@
 // P5: 运行时状态持久化
 // 把原本仅存于内存的状态（switcher / delay / audio）序列化到 config/runtime/*.json
-// web 重启后自动恢复，孤儿容器仍可由 docker-orchestrator 清理
+// web 重启后自动恢复，孤儿 job 由常驻 ffmpeg 服务 adopt（不再由 web 清理容器，AD-7）
 import fs from 'fs';
 import path from 'path';
 
