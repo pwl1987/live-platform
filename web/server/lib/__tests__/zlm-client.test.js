@@ -60,7 +60,7 @@ test('冷却期内 401 不重读（节流，避免重读风暴）', async () => 
 });
 
 test('reloadSecret 主动热加载更新 getSecret', async () => {
-  const rm = mockRead('reloaded');
+  mockRead('reloaded');
   try {
     const r = await zlm.reloadSecret();
     assert.equal(r.reloaded, true);

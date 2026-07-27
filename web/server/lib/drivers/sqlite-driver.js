@@ -2,7 +2,6 @@
 // 接口与 json-driver.js 完全一致，业务经 store.js 门面调用，切换后端零改动。
 // 数据模型：kv_store / runtime_kv 两表存集合（整集合 JSON 一行）；审计走同一连接的 audit_log 表。
 // 连接由 sqlite-connection.js 单例提供（store 与 audit 共用，避免多连接锁风险）。
-import { createRequire } from 'module';
 import * as jsonDriver from './json-driver.js';
 import { getTuning } from '../tuning.js';
 import { getConnection, closeConnection, verifyIntegrity, recoverFromBackup } from '../sqlite-connection.js';

@@ -10,7 +10,7 @@ import express from 'express';
 
 let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms;
 let reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop;
-let startSource, probeAndDecide, failoverToBackup, revertToMain, getSourceUrls, isFailoverEnabled;
+let startSource, probeAndDecide, failoverToBackup, _revertToMain, getSourceUrls, isFailoverEnabled;
 let dispatchCalls, cancelCalls, createCalls, zlmCalls;
 let adoptCalls, runningJobs, queryJobImpl, ffmpegUp, throwFor, mediaOnline;
 let mediaList = [];
@@ -88,7 +88,7 @@ before(async () => {
   process.env.HOST_CONFIG_PATH = tmp;
   ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms,
     reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop,
-    startSource, probeAndDecide, failoverToBackup, revertToMain, getSourceUrls, isFailoverEnabled } =
+    startSource, probeAndDecide, failoverToBackup, revertToMain: _revertToMain, getSourceUrls, isFailoverEnabled } =
     await import('../room-manager.js'));
   // 注入 transcode-manager 的硬件加速探测桩，避免测试触达 ffmpeg 服务 socket
   const tm = await import('../transcode-manager.js');

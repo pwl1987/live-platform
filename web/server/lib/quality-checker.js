@@ -210,9 +210,10 @@ export function buildReport(room, url, raw, execStatus) {
 }
 
 // onProgress({ stage, message, percent }) 用于 SSE 实时推送
-// 第三参数 { runOnceImpl } 为可选依赖注入点（默认真实 runOnceImpl，经 ffmpeg 服务派发）：
+// 第三参数 opts.runOnceImpl 为可选依赖注入点（默认真实 runOnceImpl，经 ffmpeg 服务派发）：
 // 仅测试用，用于在不依赖 docker 守护进程的情况下验证端到端流程（命令构造→输出回传解析→落盘→降级）。
-export async function runQualityCheck(room, onProgress, { runOnceImpl = runOnceImpl } = {}) {
+export async function runQualityCheck(room, onProgress, opts = {}) {
+  const injectedRunOnce = opts.runOnceImpl || runOnceImpl; // 注入点（默认真实 runOnceImpl）
   const emit = (stage, message, percent) => {
     if (onProgress) onProgress({ stage, message, percent });
   };
@@ -226,7 +227,7 @@ export async function runQualityCheck(room, onProgress, { runOnceImpl = runOnceI
   let report;
   try {
     emit('probing', '正在 ffmpeg 容器内执行 ffprobe 探测…', 40);
-    const { status } = await runOnceImpl({ name, cmd, timeoutMs: 30000 });
+    const { status } = await injectedRunOnce({ name, cmd, timeoutMs: 30000 });
     const execStatus = status === 'exited' ? 'ok' : status; // 'dead' | 'gone' | 'error'
     emit('parsing', '探测完成，正在解析五项指标…', 80);
     const hostFile = path.join(QUALITY_HOST_DIR, `${name}.json`);

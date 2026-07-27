@@ -95,7 +95,7 @@ export let queryJobStatus = async (key) => {
       _queryJob({ id: key }),
       new Promise((_, rej) => setTimeout(() => rej(new Error(`queryJobStatus 超时（>${timeoutMs}ms）: ${key}`)), timeoutMs)),
     ]);
-  } catch (e) {
+  } catch {
     activeJobs.delete(key); // 清理可能残留的注册项，避免永久堆积
     return 'unknown';
   }

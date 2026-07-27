@@ -17,7 +17,6 @@ const DEFAULT_TIMEOUT_MS = 15000;
 export function installGracefulShutdown(opts) {
   const {
     server,
-    deps = {},
     logger = defaultLogger,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     attachSignals = true,
