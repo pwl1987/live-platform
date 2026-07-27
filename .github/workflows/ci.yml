@@ -69,9 +69,43 @@ jobs:
       - name: Validate docker compose
         run: docker compose -f docker-compose.yml config >/dev/null
 
+  # ========== 端到端冒烟：拉起 docker compose 全栈，对真实接口做冒烟 ==========
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WEB_PORT: 3000
+      ZLM_HTTP_PORT: 8092
+      ZLM_RTMP_PORT: 1935
+      ZLM_RTCP_PORT: 1935
+      ZLM_RTSP_PORT: 8554
+      ZLM_WEBRTC_PORT: 8000
+      ZLM_SRT_PORT: 10080
+      SERVER_IP: 127.0.0.1
+      WEB_PASSWORD: admin123
+      STORE_DRIVER: json
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建并拉起全栈
+        run: docker compose up -d --build
+      - name: 等待 web 存活
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/api/healthz >/dev/null 2>&1; then
+              echo "web 已存活"; exit 0
+            fi
+            sleep 5
+          done
+          echo "web 未在超时内存活"; docker compose logs web; exit 1
+      - name: 端到端冒烟
+        run: bash scripts/e2e-smoke.sh
+      - name: 清理全栈
+        if: always()
+        run: docker compose down -v --remove-orphans
+
   gate:
     if: always()
-    needs: [backend, frontend, ffmpeg, shellcheck, compose]
+    needs: [backend, frontend, ffmpeg, shellcheck, compose, e2e]
     runs-on: ubuntu-latest
     steps:
       - run: |
@@ -80,11 +114,13 @@ jobs:
           echo "ffmpeg:     ${{ needs.ffmpeg.result }}"
           echo "shellcheck: ${{ needs.shellcheck.result }}"
           echo "compose:    ${{ needs.compose.result }}"
+          echo "e2e:        ${{ needs.e2e.result }}"
           if [ "${{ needs.backend.result }}" != "success" ] \
           || [ "${{ needs.frontend.result }}" != "success" ] \
           || [ "${{ needs.ffmpeg.result }}" != "success" ] \
           || [ "${{ needs.shellcheck.result }}" != "success" ] \
-          || [ "${{ needs.compose.result }}" != "success" ]; then
+          || [ "${{ needs.compose.result }}" != "success" ] \
+          || [ "${{ needs.e2e.result }}" != "success" ]; then
             echo "❌ CI 未全部通过"; exit 1
           fi
           echo "✅ 所有 CI 检查通过"
