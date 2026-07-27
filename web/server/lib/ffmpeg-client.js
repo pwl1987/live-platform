@@ -129,11 +129,26 @@ export function cancelJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
 }
 
 // 查询某 job 状态：向 ffmpeg 服务发 {type:'query', id}，返回 registry 中该 job 的当前状态对象。
-export function queryJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
+// R3：ffmpeg 返回非约定消息（parse 失败）或连接后无响应时，原实现 promise 会永久挂起；
+//   现加整体超时 timeoutMs（默认 FFMPEG_QUERY_TIMEOUT_MS / 5000），超时 reject，避免调用方积压。
+export function queryJob({ id, sock = DEFAULT_SOCK, retries = 0, timeoutMs } = {}) {
+  const effTimeout = timeoutMs ?? Number(process.env.FFMPEG_QUERY_TIMEOUT_MS || 5000);
   return new Promise((resolve, reject) => {
     let attempt = 0;
+    let settled = false;
+    let socket;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(to);
+      fn(val);
+    };
+    const to = setTimeout(() => {
+      finish(reject, new Error(`queryJob 超时（>${effTimeout}ms 未收到响应）: ${id}`));
+      try { socket?.destroy(); } catch { /* 已超时，忽略销毁错误 */ }
+    }, effTimeout);
     const connect = () => {
-      const socket = net.connect(sock);
+      socket = net.connect(sock);
       socket.setEncoding('utf8');
       let buf = '';
       socket.on('connect', () => {
@@ -150,22 +165,17 @@ export function queryJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
             continue;
           }
           socket.destroy();
-          resolve(msg);
+          finish(resolve, msg);
           return;
         }
       });
       socket.on('error', (e) => {
-        socket.destroy();
         if (attempt < retries) {
           attempt += 1;
           setTimeout(connect, 200);
           return;
         }
-        reject(
-          new Error(
-            `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
-          ),
-        );
+        finish(reject, new Error(`无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`));
       });
     };
     connect();

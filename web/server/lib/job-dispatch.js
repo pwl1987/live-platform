@@ -56,7 +56,19 @@ export let dispatchJob = async ({ type, name, cmd, env = [], timeoutMs, cpuLimit
   const mem = memLimit ?? (process.env.FFMPEG_MEM_LIMIT || '512m');
   const envObj = envArrayToObj(env);
   envObj.LP_JOB_TYPE = type || 'unknown';
-  const res = await _submitJob({ id: jobId, type, cmd, env: envObj, timeoutMs, cpuLimit: cpu, memLimit: mem });
+  let res;
+  try {
+    res = await _submitJob({ id: jobId, type, cmd, env: envObj, timeoutMs, cpuLimit: cpu, memLimit: mem });
+  } catch (e) {
+    // R3：派发失败僵尸态防御——确保不残留 active 态（activeJobs 不写入），
+    //   并抛带 jobId/type 的 typed 错误，供调用方区分「dispatch 失败」与「功能逻辑失败」。
+    activeJobs.delete(jobId);
+    const err = new Error(`派发 ffmpeg job 失败 [${type || 'unknown'}/${jobId}]: ${e.message}`);
+    err.code = 'DISPATCH_FAILED';
+    err.jobId = jobId;
+    err.jobType = type;
+    throw err;
+  }
   activeJobs.set(jobId, { type, status: res.status || 'running', name: jobId });
   return {
     id: jobId,
@@ -73,8 +85,20 @@ export let dispatchJob = async ({ type, name, cmd, env = [], timeoutMs, cpuLimit
 };
 
 // 查询某 job 状态（替代 manager 旧 inspectContainer）；返回状态字符串（与 playlist/insert/transcode 约定一致）
+// R3：queryJob 缺整体超时兜底——用 Promise.race 保证 queryJobStatus 有界，超时/异常保守返回 'unknown'，
+//   避免 ffmpeg 无响应时 promise 挂起、累积污染 dashboard / listActiveJobs。
 export let queryJobStatus = async (key) => {
-  const res = await _queryJob({ id: key });
+  let res;
+  try {
+    const timeoutMs = Number(process.env.FFMPEG_QUERY_TIMEOUT_MS || 5000);
+    res = await Promise.race([
+      _queryJob({ id: key }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error(`queryJobStatus 超时（>${timeoutMs}ms）: ${key}`)), timeoutMs)),
+    ]);
+  } catch (e) {
+    activeJobs.delete(key); // 清理可能残留的注册项，避免永久堆积
+    return 'unknown';
+  }
   // 终态（done/error/cancelled）自动出注册表，避免 /ffmpeg-containers 与 dashboard 永久堆积已完成 job
   if (activeJobs.has(key)) {
     activeJobs.get(key).status = res.status;

@@ -108,3 +108,34 @@ test('adoptJob 注册在跑 job 到注册表，cancelJobDispatch 可正常清理
     __resetDeps();
   }
 });
+
+test('dispatchJob 失败抛 typed 错误（DISPATCH_FAILED）且不残留 activeJobs（R3 僵尸态防御）', async () => {
+  __resetDeps();
+  let called = false;
+  __setDeps({ submitJob: async () => { called = true; throw new Error('ffmpeg 服务不可用'); } });
+  try {
+    await assert.rejects(
+      dispatchJob({ type: 'transcode', name: 'tc-x', cmd: ['-i', 'a'] }),
+      (e) => e.code === 'DISPATCH_FAILED' && e.jobId === 'tc-x' && e.jobType === 'transcode',
+    );
+    assert.ok(called, '应调用 submitJob');
+    assert.ok(!listActiveJobs().some((j) => j.id === 'tc-x'), '派发失败不应残留 activeJobs（僵尸态防御）');
+  } finally {
+    __resetDeps();
+  }
+});
+
+test('queryJobStatus 超时兜底返回 unknown（R3：queryJob 缺超时保护）', async () => {
+  __resetDeps();
+  // queryJob 永不 resolve 模拟 ffmpeg 无响应的挂起场景
+  __setDeps({ queryJob: () => new Promise(() => { }) });
+  try {
+    process.env.FFMPEG_QUERY_TIMEOUT_MS = '120';
+    const st = await queryJobStatus('hang-x');
+    assert.equal(st, 'unknown', '超时后应返回 unknown 而非永久挂起');
+    assert.ok(!listActiveJobs().some((j) => j.id === 'hang-x'), '超时清理可能残留的注册项');
+  } finally {
+    delete process.env.FFMPEG_QUERY_TIMEOUT_MS;
+    __resetDeps();
+  }
+});

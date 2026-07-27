@@ -184,3 +184,20 @@ test('queryJob 返回 registry 状态', async () => {
     }
   }
 });
+
+test('queryJob 超时：服务连接后无响应应 reject（R3 超时保护）', async () => {
+  const sock = path.join(os.tmpdir(), `lp-query-timeout-${process.pid}.sock`);
+  try { fs.unlinkSync(sock); } catch { /* 忽略 */ }
+  // 接受连接但不写任何响应，制造「ffmpeg 返回非约定消息 / 无响应」的挂起场景
+  const server = net.createServer(() => { });
+  await new Promise((r) => server.listen(sock, r));
+  try {
+    await assert.rejects(
+      () => queryJob({ id: 'qt', sock, timeoutMs: 150 }),
+      /超时/,
+    );
+  } finally {
+    server.close();
+    try { fs.unlinkSync(sock); } catch { /* 忽略 */ }
+  }
+});
