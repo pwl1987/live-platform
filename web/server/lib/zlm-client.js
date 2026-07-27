@@ -8,35 +8,102 @@ const ZLM_API_PORT = process.env.ZLM_API_PORT || '80';
 const BASE = `http://${ZLM_HOST}:${ZLM_API_PORT}/index/api`;
 
 // ZLM 启动会自动生成随机 secret 并写回 config.ini，所以不能硬编码
-// 从挂载的配置文件动态读取（web 容器挂载了 zlm/conf）
-const ZLM_CONF_PATH = '/app/config/zlm-config.ini';
-let ZLM_SECRET = process.env.ZLM_SECRET || '';
+// 从挂载的配置文件动态读取（web 容器挂载了 zlm/conf），并支持热加载（FR-16 / AD-2）
+const ZLM_CONF_PATH = process.env.ZLM_CONF_INI_PATH || '/app/config/zlm-config.ini';
+const SECRET_RELOAD_COOLDOWN_MS = 30000;
 
-// 若未通过环境变量指定，则尝试从配置文件读取
-if (!ZLM_SECRET) {
+// 环境变量显式注入的 secret 优先，且不参与热加载（重启才生效）
+const ZLM_SECRET_ENV = process.env.ZLM_SECRET || '';
+let secretCache = ZLM_SECRET_ENV;
+let lastReloadAt = 0;
+let reloadPromise = null;
+
+// 从挂载的 config.ini 读取 secret（ZLM 重启 / secret 轮换后写回）
+function readSecretFromIni() {
   try {
     const ini = fs.readFileSync(ZLM_CONF_PATH, 'utf-8');
     const m = ini.match(/^secret=(.+)$/m);
-    if (m) ZLM_SECRET = m[1].trim();
-    console.log(`[zlm-client] 从配置文件读取 secret: ${ZLM_SECRET.slice(0, 8)}...`);
+    if (m) return m[1].trim();
   } catch {
-    console.warn('[zlm-client] 无法读取 ZLM 配置文件, 使用环境变量 secret');
+    // 文件不存在或无权限时由调用方决定 fallback
+  }
+  return null;
+}
+
+// 初始装载：仅当环境变量未注入时才读配置文件（AD-2 懒重读起点）
+if (!ZLM_SECRET_ENV) {
+  const fromIni = readSecretFromIni();
+  if (fromIni) {
+    secretCache = fromIni;
+    console.log(`[zlm-client] 从配置文件读取 secret: ${secretCache.slice(0, 8)}...`);
+  } else {
+    console.warn('[zlm-client] 未配置 ZLM_SECRET 且无法读取配置文件 secret，调用将带空 secret');
   }
 }
 
-// 统一的 GET 调用（自动带 secret）
-async function get(api, params = {}) {
-  const res = await axios.get(`${BASE}/${api}`, {
-    params: { secret: ZLM_SECRET, ...params },
-    timeout: 8000,
-  });
-  // ZLM 返回 { code: 0, data: ... } 或 { code: 非0, msg: ... }
-  if (res.data && res.data.code !== 0) {
-    const err = new Error(`ZLM ${api} 失败: ${res.data.msg || JSON.stringify(res.data)}`);
-    err.zlmCode = res.data.code;
+// 当前生效的 secret（供测试 / 逃生舱读取）
+export function getSecret() {
+  return secretCache;
+}
+
+// 热加载：重新读取 config.ini 刷新 secret 缓存（FR-16 secret 热加载）
+// 仅当 secret 来自配置文件（未用 env 注入）时才生效；冷却由 maybeReloadOn401 控制
+export async function reloadSecret() {
+  if (ZLM_SECRET_ENV) {
+    return { reloaded: false, reason: 'env-injected' };
+  }
+  const fresh = readSecretFromIni();
+  if (fresh === null) {
+    return { reloaded: false, reason: 'read-failed' };
+  }
+  const changed = fresh !== secretCache;
+  secretCache = fresh;
+  lastReloadAt = Date.now();
+  return { reloaded: true, changed, secret: secretCache.slice(0, 8) };
+}
+
+// 收到 ZLM 401 时带冷却地触发一次重读，避免并发 401 引发重读风暴（AD-2 节流）
+async function maybeReloadOn401() {
+  const now = Date.now();
+  if (now - lastReloadAt < SECRET_RELOAD_COOLDOWN_MS) {
+    return false; // 冷却期内不再重读
+  }
+  if (reloadPromise) {
+    try { await reloadPromise; } catch { /* 复用在途重读结果 */ }
+    return true;
+  }
+  reloadPromise = reloadSecret().finally(() => { reloadPromise = null; });
+  try {
+    await reloadPromise;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 统一的 GET 调用（自动带 secret）；遇 ZLM 401 冷却重读 secret 后重试一次（AD-2）
+async function get(api, params = {}, isRetry = false) {
+  try {
+    const res = await axios.get(`${BASE}/${api}`, {
+      params: { secret: secretCache, ...params },
+      timeout: 8000,
+    });
+    // ZLM 返回 { code: 0, data: ... } 或 { code: 非0, msg: ... }
+    if (res.data && res.data.code !== 0) {
+      const err = new Error(`ZLM ${api} 失败: ${res.data.msg || JSON.stringify(res.data)}`);
+      err.zlmCode = res.data.code;
+      throw err;
+    }
+    return res.data;
+  } catch (err) {
+    if (!isRetry && err.response && err.response.status === 401) {
+      const reloaded = await maybeReloadOn401();
+      if (reloaded) {
+        return get(api, params, true);
+      }
+    }
     throw err;
   }
-  return res.data;
 }
 
 // ============ 服务器/配置 ============

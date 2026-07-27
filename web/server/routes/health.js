@@ -1,11 +1,19 @@
 // 健康检查端点（Epic 2 / 2-4）：K8s liveness + readiness
 // /healthz：存活探针，不依赖任何外部服务（进程在跑即 200）
 // /health ：就绪探针，反映 ZLM 与 docker socket 可达性；任一不可达返回 503
+// /zlm/reload-secret：主动热加载 ZLM secret（FR-16 / 5-3），需登录鉴权
 import { Router } from 'express';
-import { getServerConfig } from '../lib/zlm-client.js';
+import { getServerConfig, reloadSecret } from '../lib/zlm-client.js';
 import { checkFfmpegService } from '../lib/ffmpeg-client.js';
+import { auth } from './_shared.js';
 
 const router = Router();
+
+// ZLM secret 热加载（被动由 401 触发，主动供运维在轮换 secret 后立即生效）
+router.post('/zlm/reload-secret', auth, async (_req, res) => {
+  const result = await reloadSecret();
+  res.json({ ok: true, ...result });
+});
 
 // 存活探针：仅表明进程未崩溃
 router.get('/healthz', (_req, res) => {
