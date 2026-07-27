@@ -2,6 +2,8 @@
 
 基于 **ZLMediaKit** 的直播运营中台，提供全功能 Web 控制台。
 
+![CI](https://github.com/pwl1987/live-platform/actions/workflows/ci.yml/badge.svg)
+
 ## 🎯 特性
 
 - **全协议推拉流**：RTMP / RTSP / HLS / HTTP-FLV / WebRTC / SRT
@@ -25,7 +27,7 @@ sudo ufw allow 1935,8092,3000/tcp
 sudo ufw allow 8000,10080/udp
 ```
 
-访问 Web 控制台：`http://<服务器IP>:3000`（默认密码：`admin123`）
+访问 Web 控制台：`http://<服务器IP>:3000`（默认密码：`admin123`，**请登录后立即修改**，详见下方「安全与鉴权」）
 
 ## 🔌 端口
 
@@ -47,6 +49,27 @@ ffmpeg -re -i test.mp4 -c copy -f flv rtmp://localhost:1935/live/test
 # 拉流地址
 # HTTP-FLV: http://<IP>:8092/live/test.flv
 # HLS:      http://<IP>:8092/live/test/hls.m3u8
+```
+
+## 🔐 安全与鉴权
+
+- **默认密码**：首次部署默认 `admin123`，**请登录后立即在「系统设置 → 修改密码」改为 ≥12 位强口令**（含大小写 + 数字）。环境变量 `WEB_PASSWORD` 仅当 ≥12 位时生效，弱值会被忽略（fail-safe，不会以弱口令启动）。
+- **两步验证（2FA）**：在「系统设置 → 两步验证」启用 TOTP（兼容 Google / Microsoft Authenticator）。注意：2FA 仅在密码已由文件管理（改过强口令）后可启用；启用后登录需「密码 + 动态验证码」，并提供一次性恢复码（仅存哈希，用过即废）。
+- **审计日志**：「审计日志」页可查看操作审计，支持按用户 / IP / 时间检索；生产环境 `STORE_DRIVER=sqlite` 时持久化。
+- **其他加固**：SPA fallback 对敏感探测路径（如 `.git` / `.env`）返回 404；登录 IP 限流锁定；写操作审计自动脱敏密码 / token。
+
+## 🤖 CI 与本地开发
+
+CI（`.github/workflows/ci.yml`）门禁：
+
+- **后端**：`eslint .`（warning 仅暴露技术债、不阻断）+ `node --test`（单测）
+- **前端**：`eslint .` + `tsc -b && vite build`
+
+本地等价命令：
+
+```bash
+cd web/server && npm install && npm run lint && npm test
+cd web/client && npm install && npm run lint && npm run build
 ```
 
 ## 🏗️ 技术栈
