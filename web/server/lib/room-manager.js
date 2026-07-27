@@ -381,6 +381,46 @@ async function _killOrphanStream(m) {
   }
 }
 
+// ffmpeg job id 前缀 → 功能类型（用于孤儿 adopt-not-kill 裁定，4-3）
+const JOB_ID_FEATURE = [
+  ['filler-', 'fake-live'],
+  ['switcher-', 'switch'],
+  ['transcode-', 'transcode'],
+  ['tc-', 'transcode'],
+  ['insert-', 'insert'],
+  ['overlay-', 'overlay'],
+  ['delay-', 'delay'],
+  ['audio-', 'audio'],
+  ['playlist-', 'playlist'],
+];
+
+// 解析 ffmpeg job id → { roomId, type }（房间 uuid 在 prefix 之后）
+function _parseJobId(id) {
+  if (typeof id !== 'string') return null;
+  for (const [prefix, type] of JOB_ID_FEATURE) {
+    if (id.startsWith(prefix)) {
+      const roomId = id.slice(prefix.length);
+      if (roomId) return { roomId, type };
+    }
+  }
+  return null;
+}
+
+// 孤儿 job 恢复：把运行中的 job 重新关联回房间声明态（仅当该 feature 当前未声明）。
+// 目的：让下次 reconcile 该 job 进入 declaredNames，不再被判孤儿；同时校正房间状态反映真实运行。
+function _recoverRoomFeature(room, parsed, jobId) {
+  if (parsed.type === 'fake-live') {
+    if ((room.status === 'live' || room.status === 'ready') && !room.fillerActive) {
+      store.update(room.id, { fillerActive: true, fillerContainer: jobId });
+    }
+  } else if (parsed.type === 'transcode') {
+    if (!room.transcode?.active) {
+      store.update(room.id, { transcode: { ...room.transcode, active: true, containerId: jobId } });
+    }
+  }
+  // switch / insert / overlay / delay / audio / playlist：仅 adopt 注册，不强制改写房间声明态
+}
+
 // 依据房间持久化状态推导"声明应存在"的 ZLM 入流集合（app/stream -> 元数据）
 function buildExpectedStreams() {
   const expected = new Map();
@@ -477,8 +517,8 @@ async function reconcileZlm(expected) {
   return { actual: actual.length, missing, reattached, orphan, orphanKilled };
 }
 
-// ffmpeg 侧对账：确保声明 job 在跑（复用 4.1 adopt-aware），未声明 job 仅标记不杀（4.3 裁定）
-async function reconcileFfmpeg() {
+// ffmpeg 侧对账：确保声明 job 在跑（复用 4.1 adopt-aware），未声明 job 按 4.3 adopt-not-kill 裁定
+async function reconcileFfmpeg(aggressive = false) {
   const declared = [];
   for (const room of store.list()) {
     if (room.transcode?.active) declared.push({ name: `tc-${room.id}`, type: 'transcode', room });
@@ -513,10 +553,47 @@ async function reconcileFfmpeg() {
       notRunning.push({ name: d.name, error: e.message });
     }
   }
-  const orphan = listActiveJobs()
-    .filter((j) => !declaredNames.has(j.id))
-    .map((j) => ({ id: j.id, type: j.type }));
-  return { declared, running: declared.length - redispatched.length - notRunning.length, redispatched, notRunning, orphan };
+  // 孤儿 ffmpeg job：adopt-not-kill 裁定（4-3 / NFR-AVAIL-01 零黑屏）
+  // 默认不杀运行中 job；解析 job id → 房间/功能，能恢复房间声明态则 adopt 重关联，
+  // 不能（房间已删/无法解析）则保守保留待运维裁定；仅 RECONCILE_AGGRESSIVE_CLEANUP 才清理无主孤儿。
+  const activeJobs = listActiveJobs();
+  const orphan = [];
+  const orphanKilled = [];
+  const adopted = [];
+  for (const j of activeJobs) {
+    if (declaredNames.has(j.id)) continue;
+    const parsed = _parseJobId(j.id);
+    if (!parsed) {
+      // 无法识别（如系统/质量探针），保守保留，不杀
+      orphan.push({ id: j.id, type: j.type, note: '无法解析 job id，保守保留' });
+      continue;
+    }
+    const room = store.get(parsed.roomId);
+    if (room) {
+      try {
+        _adoptJob(j.id, parsed.type); // 注册进 activeJobs，避免重复派发
+        _recoverRoomFeature(room, parsed, j.id); // 校正房间声明态（仅当对应 feature 当前未声明）
+        adopted.push({ id: j.id, type: parsed.type, roomId: parsed.roomId });
+        continue;
+      } catch (e) {
+        orphan.push({ id: j.id, type: parsed.type, roomId: parsed.roomId, note: 'adopt 失败', error: e.message });
+        continue;
+      }
+    }
+    // 房间不存在 → 无主孤儿 job：adopt-not-kill 默认保留，仅标记；aggressive 才清理
+    const entry = { id: j.id, type: parsed.type, roomId: parsed.roomId, note: '无主孤儿 job，保守保留（adopt-not-kill）' };
+    if (aggressive) {
+      try {
+        await _cancelJobDispatch(j.id);
+        orphanKilled.push(j.id);
+        continue;
+      } catch (e) {
+        entry.error = e.message;
+      }
+    }
+    orphan.push(entry);
+  }
+  return { declared, running: declared.length - redispatched.length - notRunning.length, redispatched, notRunning, orphan, adopted, orphanKilled };
 }
 
 // 录制对账（D1/F7）：确保录制态=声明态。live+record.active 应确保录制中；非 live 录制中则停录。
@@ -556,9 +633,10 @@ export async function reconcile() {
   }
   _reconciling = true;
   try {
+    const aggressive = process.env.RECONCILE_AGGRESSIVE_CLEANUP === 'true';
     const expected = buildExpectedStreams();
     const zlm = await reconcileZlm(expected);
-    const ffmpeg = await reconcileFfmpeg();
+    const ffmpeg = await reconcileFfmpeg(aggressive);
     const records = await reconcileRecords();
     const report = {
       timestamp: new Date().toISOString(),

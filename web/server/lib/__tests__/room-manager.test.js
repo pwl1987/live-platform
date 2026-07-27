@@ -16,6 +16,10 @@ let mediaList = [];
 let mediaRecording = false;
 let tmp;
 
+// 直接复用 job-dispatch 的 registry 接缝：种子孤儿 job（adoptJob）与清理（__resetDeps），
+// 避免 room-manager 注入的 fakeDispatch 绕过 job-dispatch activeJobs 导致 reconcileFfmpeg 看不到孤儿。
+import { adoptJob as jdAdoptJob, __resetDeps as jdResetDeps } from '../job-dispatch.js';
+
 function injectFakes() {
   dispatchCalls = [];
   cancelCalls = [];
@@ -583,6 +587,45 @@ describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-
     assert.ok(zlmCalls.includes('stopRecord'), '应停录孤儿录制 stopRecord');
     assert.ok(report.records.stopped.includes(room.stream), '报告应含 stopped');
     assert.equal(rooms.get(room.id).record.recording, false, '房间录制标记应复位');
+  });
+
+  test('reconcile：孤儿 filler job 解析到房间并 adopt 恢复 fillerActive 声明态（4-3 adopt-not-kill）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id); // live：停垫片，fillerActive=false（fake 派发不进 job-dispatch registry）
+    rooms.update(room.id, { fillerActive: false }); // 模拟声明态与真实运行不一致（崩溃后 filler 仍在跑）
+    mediaList = [];
+    mediaRecording = false;
+    jdAdoptJob(`filler-${room.id}`, 'fake-live'); // 种子 job-dispatch registry（模拟该 filler 真实在跑）
+    const report = await reconcile();
+    assert.ok(report.ffmpeg.adopted.some((a) => a.id === `filler-${room.id}`), '应 adopt 孤儿 filler');
+    assert.equal(rooms.get(room.id).fillerActive, true, 'adopt 应恢复房间 fillerActive 声明态');
+    jdResetDeps(); // 仅清 job-dispatch registry，不影响 room-manager 注入的 fake
+  });
+
+  test('reconcile：无主孤儿 job（房间已删）保守保留、不杀（4-3 adopt-not-kill / NFR-AVAIL-01）', async () => {
+    mediaList = [];
+    mediaRecording = false;
+    jdAdoptJob('filler-ghost999', 'fake-live'); // 无对应房间的孤儿 job
+    const report = await reconcile();
+    assert.ok(report.ffmpeg.orphan.some((o) => o.id === 'filler-ghost999'), '无主孤儿应被标记');
+    assert.equal(report.ffmpeg.orphanKilled.length, 0, '保守模式不得杀无主孤儿（零黑屏）');
+    jdResetDeps();
+  });
+
+  test('reconcile：RECONCILE_AGGRESSIVE_CLEANUP 时清理无主孤儿 job（4-3 激进清理）', async () => {
+    mediaList = [];
+    mediaRecording = false;
+    const prev = process.env.RECONCILE_AGGRESSIVE_CLEANUP;
+    process.env.RECONCILE_AGGRESSIVE_CLEANUP = 'true';
+    try {
+      jdAdoptJob('filler-ghost999', 'fake-live');
+      const report = await reconcile();
+      assert.ok(report.ffmpeg.orphanKilled.includes('filler-ghost999'), 'aggressive 应清理无主孤儿');
+    } finally {
+      process.env.RECONCILE_AGGRESSIVE_CLEANUP = prev;
+      jdResetDeps();
+    }
   });
 
   test('reconcile：报告结构完整（zlm + ffmpeg 双轴，AC-3 / UX-S0-02）', async () => {
