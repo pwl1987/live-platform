@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers;
+let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms;
 let dispatchCalls, cancelCalls, createCalls, zlmCalls;
+let adoptCalls, runningJobs, queryJobImpl, ffmpegUp, throwFor, mediaOnline;
 let tmp;
 
 function injectFakes() {
@@ -16,10 +17,21 @@ function injectFakes() {
   cancelCalls = [];
   createCalls = [];
   zlmCalls = [];
-  const fakeDispatch = async (job) => { dispatchCalls.push(job); return { id: job.name }; };
+  adoptCalls = [];
+  runningJobs = new Set();
+  throwFor = new Set();
+  queryJobImpl = async () => 'running';
+  ffmpegUp = true;
+  mediaOnline = true;
+  const fakeDispatch = async (job) => {
+    if (throwFor.has(job.name)) throw new Error('simulated dispatch failure');
+    dispatchCalls.push(job);
+    runningJobs.add(job.name);
+    return { id: job.name };
+  };
   const fakeCancel = async (key) => { cancelCalls.push(key); return {}; };
   const fakeZlm = {
-    getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: true } }; },
+    getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: mediaOnline } }; },
     addStreamProxy: async () => { zlmCalls.push('addStreamProxy'); return { data: { key: 'k' } }; },
     delStreamProxy: async () => { zlmCalls.push('delStreamProxy'); return {}; },
     addFFmpegSource: async () => { zlmCalls.push('addFFmpegSource'); return { data: { key: 'k' } }; },
@@ -29,7 +41,19 @@ function injectFakes() {
     startRecord: async () => { zlmCalls.push('startRecord'); return {}; },
     stopRecord: async () => { zlmCalls.push('stopRecord'); return {}; },
   };
-  __setDeps({ zlm: fakeZlm, dispatchJob: fakeDispatch, cancelJobDispatch: fakeCancel, probeStream: async () => { }, detectContent: async () => ({ reasons: [] }) });
+  const fakeAdopt = (id, type) => { adoptCalls.push([id, type]); return { id, type, status: 'running' }; };
+  const fakeQuery = async (name) => queryJobImpl(name);
+  const fakeSvc = async () => ({ ok: ffmpegUp });
+  __setDeps({
+    zlm: fakeZlm,
+    dispatchJob: fakeDispatch,
+    cancelJobDispatch: fakeCancel,
+    probeStream: async () => { },
+    detectContent: async () => ({ reasons: [] }),
+    adoptJob: fakeAdopt,
+    queryJobStatus: fakeQuery,
+    checkFfmpegService: fakeSvc,
+  });
 }
 
 function makeRoom(opts = {}) {
@@ -44,7 +68,7 @@ before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-rm-'));
   process.env.CONFIG_PATH = tmp;
   process.env.HOST_CONFIG_PATH = tmp;
-  ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers } =
+  ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms } =
     await import('../room-manager.js'));
   // 注入 transcode-manager 的硬件加速探测桩，避免测试触达 ffmpeg 服务 socket
   const tm = await import('../transcode-manager.js');
@@ -325,5 +349,127 @@ describe('Story 3.3 内容级探针与去抖（FR-11 / AD-14）', () => {
     await resumeFromFiller(room.id);
     assert.equal(rooms.get(room.id).lastContentProbe, null, '恢复应清理内容异常记录');
     assert.equal(rooms.get(room.id).fillerActive, false);
+  });
+});
+
+describe('Story 4.1 web 自愈：重启恢复状态机并 adopt-aware 续播（FR-12 / AD-13 / NFR-AVAIL-01）', () => {
+  // 隔离：清理 store 中遗留房间（同文件其他 describe 的 ready/live 房间会累积），仅保留本用例房间
+  beforeEach(async () => {
+    for (const r of rooms.list()) { try { await rooms.remove(r.id); } catch { } }
+  });
+
+  // 创建 live + 转码房间（转码 job 已在 ffmpeg 服务运行，模拟重启前状态）
+  async function makeLiveTranscodeRoom(opts = {}) {
+    const room = makeRoom(opts);
+    await rooms.ready(room.id);
+    rooms.update(room.id, { transcode: { type: 'libx264', active: true } });
+    await rooms.start(room.id);
+    return rooms.get(room.id);
+  }
+
+  test('restoreRooms：ffmpeg 在跑的转码 job 被 adopt 而非重复派发（FR-12.2/12.3 / 衔接 4.3）', async () => {
+    const room = await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    dispatchCalls.length = 0;
+    adoptCalls.length = 0;
+    queryJobImpl = async () => 'running';
+    await restoreRooms();
+    assert.equal(dispatchCalls.length, 0, '在跑 job 不应重新派发');
+    assert.deepEqual(adoptCalls, [[`tc-${room.id}`, 'transcode']], '应 adopt 在跑转码 job');
+  });
+
+  test('restoreRooms：ffmpeg 不在的转码 job 重新派发续播（FR-12.3）', async () => {
+    const room = await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    dispatchCalls.length = 0;
+    adoptCalls.length = 0;
+    queryJobImpl = async () => 'done';
+    await restoreRooms();
+    assert.equal(dispatchCalls.length, 1, '不在的 job 应重新派发续播');
+    assert.equal(dispatchCalls[0].name, `tc-${room.id}`);
+    assert.equal(dispatchCalls[0].type, 'transcode');
+    assert.equal(adoptCalls.length, 0, '重新派发路径不应 adopt');
+  });
+
+  test('restoreRooms：连续两次幂等，不重复派发（FR-12.3 / AC-5）', async () => {
+    const room = await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    runningJobs.clear();
+    dispatchCalls.length = 0;
+    adoptCalls.length = 0;
+    // 第一次：ffmpeg 无此 job（done）→ 派发；第二次：已在 runningJobs → adopt
+    queryJobImpl = (name) => (runningJobs.has(name) ? 'running' : 'done');
+    await restoreRooms();
+    await restoreRooms();
+    assert.equal(dispatchCalls.length, 1, '幂等：仅首次派发一次');
+    assert.ok(adoptCalls.some((c) => c[0] === `tc-${room.id}`), '第二次应 adopt 而非再派发');
+  });
+
+  test('restoreRooms：ffmpeg 不可达时降级跳过，不阻塞、不抛错（FR-12.7 / AC-7）', async () => {
+    await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    dispatchCalls.length = 0;
+    adoptCalls.length = 0;
+    ffmpegUp = false;
+    await restoreRooms();
+    assert.equal(dispatchCalls.length, 0, 'ffmpeg 不可达不应派发');
+    assert.equal(adoptCalls.length, 0, 'ffmpeg 不可达不应 adopt');
+  });
+
+  test('restoreRooms：单房间派发失败被隔离，不影响其他房间与启动（FR-12.7 / AC-8）', async () => {
+    const a = await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    const b = await makeLiveTranscodeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://z/w' } });
+    runningJobs.clear();
+    dispatchCalls.length = 0;
+    adoptCalls.length = 0;
+    queryJobImpl = async () => 'done';
+    throwFor.add(`tc-${b.id}`); // 房间 B 的转码派发将失败，应被隔离
+    await restoreRooms(); // 不应抛出
+    assert.ok(dispatchCalls.some((c) => c.name === `tc-${a.id}`), '房间 A 应正常续播');
+    assert.equal(rooms.get(b.id).status, 'live', '房间 B 状态仍在（异常隔离）');
+  });
+
+  test('restoreRooms：重挂源断开监控，断源后自动兜底（FR-12.1 / NFR-AVAIL-01 / AC-1）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    const prevInterval = process.env.FILLER_MONITOR_INTERVAL_MS;
+    const prevDebounce = process.env.FILLER_FALLBACK_DEBOUNCE_MS;
+    process.env.FILLER_MONITOR_INTERVAL_MS = '20';
+    process.env.FILLER_FALLBACK_DEBOUNCE_MS = '20';
+    mediaOnline = false;
+    try {
+      await restoreRooms();
+      await new Promise((r) => setTimeout(r, 120));
+      assert.equal(rooms.get(room.id).fillerActive, true, '断源后应尽快自动兜底（监控已重挂）');
+    } finally {
+      if (prevInterval === undefined) delete process.env.FILLER_MONITOR_INTERVAL_MS; else process.env.FILLER_MONITOR_INTERVAL_MS = prevInterval;
+      if (prevDebounce === undefined) delete process.env.FILLER_FALLBACK_DEBOUNCE_MS; else process.env.FILLER_FALLBACK_DEBOUNCE_MS = prevDebounce;
+      mediaOnline = true;
+    }
+  });
+
+  test('restoreRooms：ZLM 源代理按 stream key 幂等重挂，不重复 key（FR-12.4 / AC-6）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id); // start 期间的 addStreamProxy 走默认 fake，不计入本次观测
+    const proxyArgs = [];
+    const customZlm = {
+      getMediaInfo: async () => ({ data: { online: true } }),
+      addStreamProxy: async (...a) => { proxyArgs.push(a[0]); return { data: { key: 'k' } }; },
+      delStreamProxy: async () => ({}),
+      addFFmpegSource: async () => ({ data: { key: 'k' } }),
+      addStreamPusherProxy: async () => ({ data: { key: 'k' } }),
+      delStreamPusherProxy: async () => ({}),
+      startRecord: async () => ({}),
+      stopRecord: async () => ({}),
+    };
+    __setDeps({ zlm: customZlm });
+    queryJobImpl = async () => 'running'; // 转码分支走 adopt，避免 dispatch 噪声干扰
+    try {
+      proxyArgs.length = 0; // 只观测 restoreRooms 的重挂调用
+      await restoreRooms();
+      await restoreRooms();
+      assert.equal(proxyArgs.length, 2, '两次 restoreRooms 各自重挂一次源代理');
+      assert.deepEqual(proxyArgs[0], proxyArgs[1], '两次重挂参数完全一致（同 stream key，ZLM 按 key 幂等，无重复注册）');
+    } finally {
+      injectFakes(); // 还原 fake zlm 等注入，避免污染后续用例
+    }
   });
 });

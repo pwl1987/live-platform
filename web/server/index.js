@@ -14,7 +14,7 @@ import pinoHttp from 'pino-http';
 import { logger } from './lib/logger.js';
 import { installGracefulShutdown } from './lib/graceful-shutdown.js';
 import { scheduleBackups } from './lib/backup.js';
-import { restoreSwitchers } from './lib/room-manager.js';
+import { restoreSwitchers, restoreRooms } from './lib/room-manager.js';
 import { initPassword } from './lib/password.js';
 import { getSessionSecret } from './lib/session-secret.js';
 import { buildCorsOptions } from './lib/cors-config.js';
@@ -232,6 +232,7 @@ server.listen(PORT, '0.0.0.0', () => {
   if (cookieWarn) logger.warn(cookieWarn);
   scheduleBackups();
   restoreSwitchers();
+  restoreRooms().catch((e) => console.error('[startup] restoreRooms 失败（不影响启动）:', e)); // Story 4.1：web 重启恢复房间状态机并 adopt-aware 续播（须在 initStore 之后）
   scheduleUploadHygiene(); // 磁盘卫生：周期性清理残留临时文件
   startRestoreTempReaper(); // 清理残留解压临时目录，防止 inode/磁盘耗尽
   applyHlsTuning(); // Story 3-2：HLS 快速起播，best-effort 应用 HLS_* 旋钮到 ZLM（非阻塞）

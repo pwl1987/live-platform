@@ -2,7 +2,8 @@
 // pending(未开始) → ready(预直播/推垫片) → live(直播中) → ended(已结束)
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
-import { dispatchJob, cancelJobDispatch } from './job-dispatch.js';
+import { dispatchJob, cancelJobDispatch, adoptJob, queryJobStatus } from './job-dispatch.js';
+import { checkFfmpegService } from './ffmpeg-client.js';
 import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
 import { stopDelay } from './delay-manager.js';
@@ -34,12 +35,18 @@ let _dispatchJob = dispatchJob;
 let _cancelJobDispatch = cancelJobDispatch;
 let _probeStream = safeProbeStream;
 let _detectContent = detectContentAnomaly;
+let _adoptJob = adoptJob;
+let _queryJobStatus = queryJobStatus;
+let _checkFfmpegService = checkFfmpegService;
 export function __setDeps(deps = {}) {
   if (deps.zlm) _zlm = deps.zlm;
   if (deps.dispatchJob) _dispatchJob = deps.dispatchJob;
   if (deps.cancelJobDispatch) _cancelJobDispatch = deps.cancelJobDispatch;
   if (deps.probeStream) _probeStream = deps.probeStream;
   if (deps.detectContent) _detectContent = deps.detectContent;
+  if (deps.adoptJob) _adoptJob = deps.adoptJob;
+  if (deps.queryJobStatus) _queryJobStatus = deps.queryJobStatus;
+  if (deps.checkFfmpegService) _checkFfmpegService = deps.checkFfmpegService;
 }
 export function __resetDeps() {
   _zlm = zlm;
@@ -47,6 +54,9 @@ export function __resetDeps() {
   _cancelJobDispatch = cancelJobDispatch;
   _probeStream = safeProbeStream;
   _detectContent = detectContentAnomaly;
+  _adoptJob = adoptJob;
+  _queryJobStatus = queryJobStatus;
+  _checkFfmpegService = checkFfmpegService;
 }
 
 function defaultRoom({ name, stream, remark }) {
@@ -225,6 +235,115 @@ export function restoreSwitchers() {
     if (r.switcher && r.switcher.autoFailover) {
       startFailoverMonitor(r.id);
       console.log(`[switcher] 恢复状态: ${r.stream} current=${r.switcher.current}`);
+    }
+  }
+}
+
+// Story 4.1：web 重启后恢复房间状态机并 adopt-aware 续播（FR-12.1~12.7）
+// - restoreSwitchers 先重挂切播 failover（FR-12.5）
+// - live 房间重挂源断开监控（startSourceMonitor）与 ZLM 侧幂等资源（FR-12.1/12.4）
+// - 对 ffmpeg job（transcode/switch/filler）先查 ffmpeg 服务：在跑则 adopt（不重复派发），否则 re-dispatch 续播（衔接 4.3 宁 adopt 不 kill）
+export async function restoreRooms() {
+  // 切播 failover 监控先恢复（FR-12.5）
+  restoreSwitchers();
+
+  for (const room of store.list()) {
+    try {
+      if (room.status === 'live') {
+        // 重挂源断开兜底监控（FR-12.1 / NFR-AVAIL-01）
+        startSourceMonitor(room.id);
+
+        // ZLM 侧幂等资源重挂（FR-12.4）：ZLM 按 stream key 幂等，重复调用安全
+        if (room.source?.mode === 'pull') {
+          try {
+            const src = await startSource(room);
+            if (src?.proxyKey) store.update(room.id, { source: { ...room.source, proxyKey: src.proxyKey } });
+          } catch (e) {
+            console.warn(`[room] restoreRooms 房间 ${room.id} 恢复源代理失败: ${e.message}`);
+          }
+        }
+        if (Array.isArray(room.forwards) && room.forwards.length) {
+          try {
+            const fwd = await startForwards(room);
+            if (fwd?.forwardKeys) store.update(room.id, { forwardKeys: fwd.forwardKeys });
+          } catch (e) {
+            console.warn(`[room] restoreRooms 房间 ${room.id} 恢复转推失败: ${e.message}`);
+          }
+        }
+        if (room.record?.mode === 'live') {
+          try {
+            await _zlm.startRecord({ app: 'live', stream: room.stream });
+          } catch (e) {
+            console.warn(`[room] restoreRooms 房间 ${room.id} 恢复录制失败: ${e.message}`);
+          }
+        }
+
+        // ffmpeg job adopt-aware（FR-12.3）
+        if (room.transcode?.active) {
+          await restoreJob(`tc-${room.id}`, 'transcode', async () => {
+            const t = await startTranscode(room);
+            store.update(room.id, { transcode: { ...room.transcode, active: true, ...t } });
+          });
+        }
+        if (room.switcher) {
+          await restoreJob(`switch-${room.stream}`, 'switch', async () => {
+            const s = room.switcher;
+            await startSwitcher(room, {
+              mainUrl: s.mainUrl, backupUrl: s.backupUrl, slateText: s.slateText,
+              autoFailover: s.autoFailover, initialMap: s.current,
+            });
+          });
+        }
+        // 断源兜底中：filler 仍在 ffmpeg 服务运行，adopt 或 redispatch（FR-12.3）
+        if (room.fillerActive && room.filler) {
+          await restoreJob(`filler-${room.id}`, 'fake-live', async () => {
+            const extra = await startFiller(room);
+            store.update(room.id, extra);
+          });
+        }
+      } else if (room.status === 'ready' && room.filler) {
+        // ready 房间：垫片应在 ffmpeg 服务运行（FR-12.3）
+        await restoreJob(`filler-${room.id}`, 'fake-live', async () => {
+          const extra = await startFiller(room);
+          store.update(room.id, extra);
+        });
+      }
+    } catch (e) {
+      // 单房间恢复异常隔离：绝不影响其他房间与 web 启动（FR-12.7）
+      console.error(`[room] restoreRooms 恢复房间 ${room.id} 失败: ${e.message}`);
+    }
+  }
+}
+
+// 单个 ffmpeg job 的恢复：先探活在跑与否，在跑则 adopt（不重复派发），否则 re-dispatch 续播。
+// ffmpeg 服务不可达时降级跳过（不阻塞启动，留待 Story 4.2 reconcile 兜底）。
+async function restoreJob(name, type, reDispatchFn) {
+  let up;
+  try {
+    const svc = await _checkFfmpegService();
+    up = !!(svc && svc.ok);
+  } catch {
+    up = false;
+  }
+  if (!up) {
+    console.warn(`[room] restoreJob ${name}: ffmpeg 服务不可达，跳过 adopt/续播（降级，留待 reconcile）`);
+    return;
+  }
+  let st;
+  try {
+    st = await _queryJobStatus(name);
+  } catch {
+    st = 'unknown';
+  }
+  if (st === 'running') {
+    _adoptJob(name, type);
+    console.log(`[room] restoreJob ${name}: adopt 在跑 job（type=${type}）`);
+  } else {
+    try {
+      await reDispatchFn();
+      console.log(`[room] restoreJob ${name}: 重新派发续播（原状态=${st}）`);
+    } catch (e) {
+      console.error(`[room] restoreJob ${name}: 重新派发失败: ${e.message}`);
     }
   }
 }

@@ -96,5 +96,13 @@ export let cancelJobDispatch = async (key) => {
   }
 };
 
+// 将外部已存在（如 web 重启前已在 ffmpeg 服务运行）的 job 注册进活跃表，
+// 供后续 cancelJobDispatch / listActiveJobs / dashboard 使用（Story 4.1 / 衔接 4.3 宁 adopt 不 kill）。
+// 注册后该 job 即视为「在跑」，后续停止走正常 cancelJobDispatch，不会重复派发。
+export function adoptJob(id, type = 'unknown') {
+  activeJobs.set(id, { type, status: 'running', name: id });
+  return { id, type, status: 'running' };
+}
+
 // 保存默认实现引用，供 __resetDeps 还原（注入桩后复位）
 const _defaultApi = { dispatchJob, queryJobStatus, cancelJobDispatch };

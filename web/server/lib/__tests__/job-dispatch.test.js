@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dispatchJob, queryJobStatus, cancelJobDispatch, listActiveJobs, __setDeps, __resetDeps } from '../job-dispatch.js';
+import { dispatchJob, queryJobStatus, cancelJobDispatch, listActiveJobs, adoptJob, __setDeps, __resetDeps } from '../job-dispatch.js';
 
 test('dispatchJob 恒走 ffmpeg-client.submitJob 并注入 LP_JOB_TYPE', async () => {
   let captured;
@@ -90,6 +90,20 @@ test('listActiveJobs 派发/取消后正确反映活跃 job', async () => {
     assert.ok(jobs.every((j) => j.status === 'running'));
     await cancelJobDispatch('d1');
     assert.equal(listActiveJobs().length, 1);
+  } finally {
+    __resetDeps();
+  }
+});
+
+test('adoptJob 注册在跑 job 到注册表，cancelJobDispatch 可正常清理（Story 4.1 / 衔接 4.3）', async () => {
+  __resetDeps();
+  try {
+    adoptJob('tc-adopt-x', 'transcode');
+    assert.ok(listActiveJobs().some((j) => j.id === 'tc-adopt-x' && j.type === 'transcode' && j.status === 'running'), 'adopt 后注册表应有该 job');
+    __setDeps({ cancelJob: async (o) => ({ id: o.id, status: 'cancelled' }) });
+    const res = await cancelJobDispatch('tc-adopt-x');
+    assert.equal(res.status, 'cancelled');
+    assert.ok(!listActiveJobs().some((j) => j.id === 'tc-adopt-x'), 'adopt 的 job 应可被 cancelJobDispatch 清理');
   } finally {
     __resetDeps();
   }
