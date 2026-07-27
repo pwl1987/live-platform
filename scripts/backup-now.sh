@@ -21,6 +21,6 @@ echo "[backup] 完成: $FILE ($SIZE)"
 
 # 清理旧备份（保留最近 7 份）
 cd "$BACKUP_DIR"
-ls -t backup-*.tar.gz 2>/dev/null | tail -n +8 | xargs -r rm -f
+find . -maxdepth 1 -name 'backup-*.tar.gz' -printf '%T@ %p\n' | sort -rk1 | tail -n +8 | cut -d' ' -f2- | xargs -r rm -f
 echo "[backup] 当前保留:"
 ls -lh "$BACKUP_DIR"/backup-*.tar.gz 2>/dev/null || echo "  (无)"

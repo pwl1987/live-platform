@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -z "$cmd" ]] && { cmd="${1:-help}"; [[ $# -gt 0 ]] && shift || true; }
+[[ -z "$cmd" ]] && { cmd="${1:-help}"; if [[ $# -gt 0 ]]; then shift; fi; }
 
 # ---- secret 读取（AD-2 懒读取 config.ini） ----
 read_secret_src() {
