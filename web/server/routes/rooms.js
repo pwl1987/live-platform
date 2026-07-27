@@ -4,7 +4,6 @@ import { rooms } from '../lib/room-manager.js';
 import { overlays } from '../lib/overlay-manager.js';
 import { startDelay, stopDelay, adjustDelay } from '../lib/delay-manager.js';
 import { startAudioNormalize, stopAudioNormalize, startAudioMonitor, stopAudioMonitor, getAudioMonitorStatus } from '../lib/audio-manager.js';
-import { startSwitcher, stopSwitcher, switchTo, getSwitcherState } from '../lib/switcher-manager.js';
 import { epg } from '../lib/epg-manager.js';
 import { scheduleRoom, unscheduleAll } from '../lib/scheduler.js';
 import { runQualityCheck, getQualityBundle, runQualityBatch } from '../lib/quality-checker.js';
@@ -208,38 +207,34 @@ router.get('/rooms/:id/audio/monitor/status', (req, res) => {
   res.json(getAudioMonitorStatus(room.stream));
 });
 
-// ===== 紧急切播 =====
+// ===== 紧急切播（内建进房间状态机，FR-10 / AD-13）=====
 router.post('/rooms/:id/switcher/start', async (req, res) => {
   try {
     const room = rooms.get(req.params.id);
+    if (!room) return res.status(404).json({ error: '房间不存在' });
     const { mainUrl, backupUrl, slateText, autoFailover } = req.body || {};
-    const result = await startSwitcher(room.stream, {
+    const result = await rooms.startSwitcher(req.params.id, {
       mainUrl: mainUrl || `rtmp://zlm:1935/live/${room.stream}`,
       backupUrl, slateText, autoFailover: autoFailover !== false,
     });
-    rooms.update(req.params.id, { switcher: result });
     res.json(result);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 router.post('/rooms/:id/switcher/stop', async (req, res) => {
   try {
-    const room = rooms.get(req.params.id);
-    await stopSwitcher(room.stream);
-    rooms.update(req.params.id, { switcher: null });
+    await rooms.stopSwitcher(req.params.id);
     res.json({ ok: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 router.post('/rooms/:id/switcher/cut', async (req, res) => {
   try {
-    const room = rooms.get(req.params.id);
     const { target } = req.body || {};
-    await switchTo(room.stream, target);
-    res.json(getSwitcherState(room.stream));
+    const state = await rooms.switchTo(req.params.id, target);
+    res.json(state);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 router.get('/rooms/:id/switcher/state', (req, res) => {
-  const room = rooms.get(req.params.id);
-  res.json(getSwitcherState(room.stream) || { current: null });
+  res.json(rooms.getSwitcherState(req.params.id) || { current: null });
 });
 
 export default router;

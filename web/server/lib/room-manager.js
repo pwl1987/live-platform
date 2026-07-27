@@ -3,11 +3,12 @@
 import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
 import { createAndStart, removeContainer } from './docker-orchestrator.js';
+import { dispatchJob, cancelJobDispatch } from './job-dispatch.js';
 import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
 import { stopDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
-import { stopSwitcher } from './switcher-manager.js';
+import { safeProbeStream, escapeFilterText, validateRoomStreamName } from './ffmpeg-safe.js';
 import { assertCronSource, assertCronConfig } from './cron-utils.js';
 import fs from 'fs';
 import path from 'path';
@@ -18,6 +19,32 @@ if (!fs.existsSync(LIST_DIR)) fs.mkdirSync(LIST_DIR, { recursive: true });
 
 // 源监控定时器（房间id → setTimeout）
 const sourceMonitors = new Map();
+// 兜底 debounce 定时器（房间id → setTimeout），断源去抖后触发 fallback
+const fallbackTimers = new Map();
+
+// ---- 注入接缝：便于单测经 __setDeps 隔离 zlm / ffmpeg 服务派发 / docker 编排 ----
+let _zlm = zlm;
+let _dispatchJob = dispatchJob;
+let _cancelJobDispatch = cancelJobDispatch;
+let _createAndStart = createAndStart;
+let _removeContainer = removeContainer;
+let _probeStream = safeProbeStream;
+export function __setDeps(deps = {}) {
+  if (deps.zlm) _zlm = deps.zlm;
+  if (deps.dispatchJob) _dispatchJob = deps.dispatchJob;
+  if (deps.cancelJobDispatch) _cancelJobDispatch = deps.cancelJobDispatch;
+  if (deps.createAndStart) _createAndStart = deps.createAndStart;
+  if (deps.removeContainer) _removeContainer = deps.removeContainer;
+  if (deps.probeStream) _probeStream = deps.probeStream;
+}
+export function __resetDeps() {
+  _zlm = zlm;
+  _dispatchJob = dispatchJob;
+  _cancelJobDispatch = cancelJobDispatch;
+  _createAndStart = createAndStart;
+  _removeContainer = removeContainer;
+  _probeStream = safeProbeStream;
+}
 
 function defaultRoom({ name, stream, remark }) {
   const id = `room_${Date.now().toString(36)}`;
@@ -40,9 +67,11 @@ function defaultRoom({ name, stream, remark }) {
     insert: null,         // { adFile, mode, schedule, active }
     transcode: null,      // { codec, profile, gop, vbitrate, resolution, fps, acodec, ar, preset, customArgs, active }
     overlays: [],         // 角标 [{ id, type, config, enabled }]
+    switcher: null,       // { current:0|1|2, autoFailover, mainUrl, backupUrl, slateText, outStream }（FR-10.1）
     // 运行时
     liveStartedAt: null,
     fillerContainer: null,
+    fillerActive: false,   // 断源兜底中（观众看到的是垫片而非主源）
   };
 }
 
@@ -58,7 +87,7 @@ export function getRoomByStream(stream) {
 
 // ============ 垫片推送 ============
 async function startFiller(room) {
-  if (!room.filler) return;
+  if (!room.filler) return {};
   const out = `rtmp://zlm:1935/live/${room.stream}`;
   let cmd;
   if (room.filler.type === 'image') {
@@ -73,12 +102,127 @@ async function startFiller(room) {
     // 视频垫片：循环播放宣传片
     cmd = ['-re', '-stream_loop', '-1', '-i', room.filler.file, '-c', 'copy', '-f', 'flv', out];
   }
-  const result = await createAndStart({ name: `filler-${room.id}`, cmd });
-  return { fillerContainer: result.id };
+  // FR-9.1：垫片经 ffmpeg 常驻服务派发（替代 docker createAndStart），与其他功能同源（AD-7）
+  const result = await _dispatchJob({ type: 'filler', name: `filler-${room.id}`, cmd });
+  return { fillerContainer: result.id || `filler-${room.id}` };
 }
 
 async function stopFiller(room) {
-  if (room.fillerContainer) await removeContainer(`filler-${room.id}`).catch(() => { });
+  if (room.fillerContainer) await _cancelJobDispatch(`filler-${room.id}`).catch(() => { });
+}
+
+// ============ 切播内建状态机（FR-10 / AD-13）============
+// 取代旧 switcher-manager：切播状态单一归属 room.switcher，room-manager 是唯一可变更者。
+const SWITCH_TARGETS = { MAIN: 0, BACKUP: 1, SLATE: 2 };
+const SWITCH_TARGET_VALUES = new Set(Object.values(SWITCH_TARGETS));
+// 切播监控定时器（roomId → setInterval），仅内存持有（不可序列化）
+const switchMonitors = new Map();
+
+// 生成垫片信号（彩条 + "信号中断" 文字 + 1kHz 测试音），统一走 escapeFilterText 转义
+function buildSlateFilter(text = '信号中断 SIGNAL LOST') {
+  const safeText = escapeFilterText(text);
+  return {
+    video: `smptebars=size=1280x720:rate=25,drawtext=text='${safeText}':fontsize=48:fontcolor=white:box=1:boxcolor=black@0.6:x=(w-text_w)/2:y=(h-text_h)/2`,
+    audio: 'sine=frequency=1000:sample_rate=48000',
+  };
+}
+
+// 启动切播编排：主路/备路/垫片三选一，输出到 live/<stream>_pgm（节目流）
+async function startSwitcher(room, opts = {}) {
+  validateRoomStreamName(room.stream);
+  const { mainUrl, backupUrl, slateText, autoFailover = true, initialMap = 0 } = opts;
+  if (!mainUrl) throw new Error('需要主路地址');
+  const outStream = `${room.stream}_pgm`;
+  const outUrl = `rtmp://zlm:1935/live/${outStream}`;
+  const slate = buildSlateFilter(slateText);
+  const hasBackup = !!backupUrl;
+  const vInputs = hasBackup ? 3 : 2;
+  const filter = hasBackup
+    ? `[0:v][1:v][2:v]streamselect@vsel=inputs=${vInputs}:map=${initialMap}[v];[0:a][1:a][3:a]astreamselect@asel=inputs=3:map=${initialMap}[a]`
+    : `[0:v][2:v]streamselect@vsel=inputs=2:map=${initialMap}[v];[0:a][3:a]astreamselect@asel=inputs=2:map=${initialMap}[a]`;
+  const inputs = [
+    ['-i', mainUrl],
+    backupUrl ? ['-i', backupUrl] : ['-f', 'lavfi', '-i', `nullsrc=s=1280x720:r=25`],
+    ['-f', 'lavfi', '-i', slate.video],
+    ['-f', 'lavfi', '-i', slate.audio],
+  ];
+  const cmd = [
+    ...inputs.flat(),
+    '-filter_complex', filter,
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-g', '50',
+    '-c:a', 'aac', '-f', 'flv', outUrl,
+  ];
+  // FR-10.3：切播 ffmpeg 经 dispatchJob（type:'switch'），与 Epic 2 同源（AD-7）
+  const result = await _dispatchJob({ type: 'switch', name: `switch-${room.stream}`, cmd });
+  const state = { current: initialMap, autoFailover, mainUrl, backupUrl, slateText, outStream };
+  stopFailoverMonitor(room.id);
+  store.update(room.id, { switcher: state });
+  if (autoFailover) startFailoverMonitor(room.id);
+  return { containerId: result.id, ...state };
+}
+
+// 动态切换（去 docker/zmq）：重启切播 job 改 map（R1）
+async function applySwitch(room, target) {
+  const num = Number(target);
+  if (!SWITCH_TARGET_VALUES.has(num)) throw new Error(`非法的切播目标: ${num}`);
+  if (!room.switcher) throw new Error('切播未运行');
+  const { mainUrl, backupUrl, slateText, autoFailover } = room.switcher;
+  await stopSwitcher(room.id);
+  const fresh = store.get(room.id);
+  await startSwitcher(fresh, { mainUrl, backupUrl, slateText, autoFailover, initialMap: num });
+  console.log(`[switcher] ${room.stream} 切到 ${['主路', '备路', '垫片'][num]}`);
+  return store.get(room.id)?.switcher;
+}
+
+// 主路健康检查 + 自动故障切换（FR-10.5）：探测走 libs 层 ffmpeg-safe（AD-14）
+function startFailoverMonitor(id) {
+  stopFailoverMonitor(id);
+  const timer = setInterval(async () => {
+    const room = store.get(id);
+    if (!room || !room.switcher) { stopFailoverMonitor(id); return; }
+    try {
+      await _probeStream(room.switcher.mainUrl, { timeoutMs: 5000 });
+      if (room.switcher.current !== 0) {
+        console.log(`[switcher] ${room.stream} 主路恢复，切回主路`);
+        await applySwitch(room, 0);
+      }
+    } catch {
+      if (room.switcher.current === 0) {
+        const target = room.switcher.backupUrl ? 1 : 2;
+        console.log(`[switcher] ${room.stream} 主路异常，切到 ${['', '备路', '垫片'][target]}`);
+        await applySwitch(room, target);
+      }
+    }
+  }, Number(process.env.SWITCH_FAILOVER_INTERVAL_MS || 10000));
+  switchMonitors.set(id, timer);
+}
+function stopFailoverMonitor(id) {
+  const t = switchMonitors.get(id);
+  if (t) clearInterval(t), switchMonitors.delete(id);
+}
+
+async function stopSwitcher(id) {
+  const room = store.get(id);
+  if (!room) return;
+  stopFailoverMonitor(id);
+  await _cancelJobDispatch(`switch-${room.stream}`).catch(() => { });
+  store.update(id, { switcher: null });
+}
+
+function getSwitcherState(id) {
+  const room = store.get(id);
+  return room?.switcher || null;
+}
+
+// 启动恢复：仅恢复状态查询，监控 timer 需重新激活（与旧 restoreSwitchers 行为一致）
+export function restoreSwitchers() {
+  for (const r of store.list()) {
+    if (r.switcher && r.switcher.autoFailover) {
+      startFailoverMonitor(r.id);
+      console.log(`[switcher] 恢复状态: ${r.stream} current=${r.switcher.current}`);
+    }
+  }
 }
 
 // ============ 拉源/假直播/转推/转码 启停（沿用现有逻辑）============
@@ -87,18 +231,18 @@ async function startSource(room) {
   const { type, url } = room.source;
   if (['rtsp', 'rtmp', 'hls'].includes(type)) {
     const rtpType = type === 'rtsp' ? (room.source.rtpType ?? 0) : undefined;
-    const res = await zlm.addStreamProxy({ app: 'live', stream: room.stream, url, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
+    const res = await _zlm.addStreamProxy({ app: 'live', stream: room.stream, url, ...(rtpType !== undefined ? { rtp_type: rtpType } : {}) });
     return { proxyKey: res.data?.key };
   }
   if (type === 'udp' || type === 'udp_multicast') {
-    const res = await zlm.addFFmpegSource({ src_url: url, dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
+    const res = await _zlm.addFFmpegSource({ src_url: url, dst_url: `rtmp://zlm:1935/live/${room.stream}`, timeout_ms: 10000 });
     return { proxyKey: res.data?.key, method: 'ffmpeg' };
   }
   return {};
 }
 async function stopSource(room) {
   if (room.source?.proxyKey) {
-    try { room.source.method === 'ffmpeg' ? await zlm.delFFmpegSource(room.source.proxyKey) : await zlm.delStreamProxy(room.source.proxyKey); } catch { }
+    try { room.source.method === 'ffmpeg' ? await _zlm.delFFmpegSource(room.source.proxyKey) : await _zlm.delStreamProxy(room.source.proxyKey); } catch { }
   }
 }
 
@@ -107,13 +251,13 @@ async function startForwards(room) {
   for (const t of room.forwards) {
     if (!t.url) continue;
     const stream = t.useTranscode && room.transcode?.active ? `${room.stream}_tc` : room.stream;
-    const res = await zlm.addStreamPusherProxy({ app: 'live', stream, schema: t.schema || 'rtmp', dst_url: t.url });
+    const res = await _zlm.addStreamPusherProxy({ app: 'live', stream, schema: t.schema || 'rtmp', dst_url: t.url });
     keys.push({ url: t.url, name: t.name, key: res.data?.key });
   }
   return { forwardKeys: keys };
 }
 async function stopForwards(room) {
-  for (const k of (room.forwardKeys || [])) { try { await zlm.delStreamPusherProxy(k.key); } catch { } }
+  for (const k of (room.forwardKeys || [])) { try { await _zlm.delStreamPusherProxy(k.key); } catch { } }
 }
 
 async function startTranscode(room) {
@@ -144,7 +288,7 @@ async function startTranscode(room) {
     ar: tc.ar || 0,
   });
   if (tc.customArgs) cmd.push(...tc.customArgs.split(' ').filter(Boolean));
-  const result = await createAndStart({ name: `tc-${room.id}`, cmd });
+  const result = await _createAndStart({ name: `tc-${room.id}`, cmd });
   return { containerId: result.id, hwEncoder };
 }
 
@@ -192,13 +336,13 @@ export const rooms = {
     if (room.status !== 'ready' && room.status !== 'ended') throw new Error(`当前状态 ${room.status} 不能启动`);
     // 停垫片
     await stopFiller(room);
-    store.update(id, { status: 'live', fillerContainer: null, liveStartedAt: new Date().toISOString() });
+    store.update(id, { status: 'live', fillerContainer: null, fillerActive: false, liveStartedAt: new Date().toISOString() });
     // 启动各功能
     try {
       if (room.source?.mode === 'pull') store.update(id, { source: { ...room.source, ...(await startSource(store.get(id))) } });
       if (room.transcode) store.update(id, { transcode: { ...room.transcode, active: true, ...(await startTranscode(store.get(id))) } });
       if (room.forwards?.length) store.update(id, { forwardKeys: (await startForwards(store.get(id))).proxyKeys || [] });
-      if (room.record?.mode === 'live') await zlm.startRecord({ app: 'live', stream: room.stream }).catch(() => { });
+      if (room.record?.mode === 'live') await _zlm.startRecord({ app: 'live', stream: room.stream }).catch(() => { });
     } catch (e) { console.error('[room] start features error:', e.message); }
     // 启动源监控
     startSourceMonitor(id);
@@ -232,47 +376,117 @@ export const rooms = {
     if (!room) throw new Error('房间不存在');
     if (feature === 'source') await stopSource(room), store.update(id, { source: { ...room.source, active: false, proxyKey: null } });
     else if (feature === 'forwards') await stopForwards(room), store.update(id, { forwardKeys: [] });
-    else if (feature === 'transcode') await removeContainer(`tc-${id}`).catch(() => { }), store.update(id, { transcode: { ...room.transcode, active: false } });
-    else if (feature === 'record') await zlm.stopRecord({ app: 'live', stream: room.stream }).catch(() => { });
+    else if (feature === 'transcode') await _removeContainer(`tc-${id}`).catch(() => { }), store.update(id, { transcode: { ...room.transcode, active: false } });
+    else if (feature === 'record') await _zlm.stopRecord({ app: 'live', stream: room.stream }).catch(() => { });
     return store.get(id);
   },
+
+  // ====== 切播内建（FR-10 / AD-13）======
+  // room-manager 是唯一可变更切播状态的模块；路由/其他 manager 仅经这些方法触发，不得自行写 room.switcher。
+  startSwitcher: async (id, opts) => {
+    const room = store.get(id);
+    if (!room) throw new Error('房间不存在');
+    return startSwitcher(room, opts); // 内部已写 room.switcher
+  },
+  switchTo: async (id, target) => {
+    const room = store.get(id);
+    if (!room) throw new Error('房间不存在');
+    return applySwitch(room, target);
+  },
+  stopSwitcher: async (id) => {
+    const room = store.get(id);
+    if (!room) throw new Error('房间不存在');
+    await stopSwitcher(id);
+    return { ok: true };
+  },
+  getSwitcherState: (id) => getSwitcherState(id),
 };
 
-// 源断开监控：live 状态无流超 60 秒自动 ended
+// 源断开监控：live 状态探测主源，断源自动兜底垫片 / 恢复自动切回（FR-9 / NFR-AVAIL-01）
 function startSourceMonitor(id) {
   stopSourceMonitor(id);
-  const timer = setInterval(async () => {
-    const room = store.get(id);
-    if (!room || room.status !== 'live') { stopSourceMonitor(id); return; }
-    try {
-      const res = await zlm.getMediaInfo({ app: 'live', stream: room.stream, schema: 'rtmp' });
-      const online = res.data?.online;
-      if (!online) {
-        console.log(`[room] ${room.stream} 源断开，60秒后自动结束`);
-        setTimeout(() => {
-          const r = store.get(id);
-          if (r && r.status === 'live') rooms.stop(id).catch(() => { });
-        }, 60000);
-        stopSourceMonitor(id);
-      }
-    } catch { }
-  }, 30000);
+  const timer = setInterval(() => probeAndDecide(id), Number(process.env.FILLER_MONITOR_INTERVAL_MS || 10000));
   sourceMonitors.set(id, timer);
 }
 function stopSourceMonitor(id) {
   const t = sourceMonitors.get(id);
   if (t) clearInterval(t), sourceMonitors.delete(id);
+  clearFallbackTimer(id);
+}
+function clearFallbackTimer(id) {
+  const f = fallbackTimers.get(id);
+  if (f) clearTimeout(f), fallbackTimers.delete(id);
+}
+async function probeAndDecide(id) {
+  const room = store.get(id);
+  if (!room || room.status !== 'live') { stopSourceMonitor(id); return; }
+  let online = false;
+  try {
+    const res = await _zlm.getMediaInfo({ app: 'live', stream: room.stream, schema: 'rtmp' });
+    online = !!res.data?.online;
+  } catch { /* getMediaInfo 失败视为离线，online 保持初始 false */ }
+  if (online) {
+    // 主源恢复：清除待触发兜底，若仍在兜底则自动切回（FR-9.4）
+    clearFallbackTimer(id);
+    if (room.fillerActive) await resumeFromFiller(id);
+    return;
+  }
+  // 主源离线
+  if (room.fillerActive) return; // 已在兜底，静默保持
+  if (!fallbackTimers.has(id)) {
+    const onTimeout = () => {
+      fallbackTimers.delete(id);
+      const r = store.get(id);
+      if (r && r.status === 'live') {
+        if (r.filler) fallbackToFiller(id).catch((e) => console.error('[room] fallback error:', e.message));
+        else rooms.stop(id).catch(() => { }); // 无垫片：保留旧语义（断源结束）
+      }
+    };
+    const delay = room.filler
+      ? Number(process.env.FILLER_FALLBACK_DEBOUNCE_MS || 3000)
+      : Number(process.env.SOURCE_END_DEBOUNCE_MS || 60000);
+    fallbackTimers.set(id, setTimeout(onTimeout, delay));
+  }
+}
+
+// 断源兜底：把垫片 republish 到 live/<stream>（主源已无发布者，无冲突），观众零黑屏（FR-9.2/9.6）
+export async function fallbackToFiller(id) {
+  const room = store.get(id);
+  if (!room || room.status !== 'live' || room.fillerActive) return;
+  // FR-9.3：兜底期间暂停转码，避免垫片被转码读回形成反馈环
+  if (room.transcode?.active) {
+    await _removeContainer(`tc-${id}`).catch(() => { });
+    store.update(id, { transcode: { ...room.transcode, active: false } });
+  }
+  const extra = await startFiller(room);
+  store.update(id, { ...extra, fillerActive: true });
+  console.log(`[room] ${room.stream} 源断开，已自动兜底垫片`);
+}
+
+// 主源恢复：先停垫片再重启主源/转码，避免双发布（NFR-AVAIL-01）
+export async function resumeFromFiller(id) {
+  const room = store.get(id);
+  if (!room || !room.fillerActive || room.status !== 'live') return;
+  await stopFiller(room);
+  try {
+    if (room.source?.mode === 'pull') store.update(id, { source: { ...room.source, ...(await startSource(room)) } });
+    if (room.transcode) store.update(id, { transcode: { ...room.transcode, active: true, ...(await startTranscode(room)) } });
+  } catch (e) { console.error('[room] resume error:', e.message); }
+  store.update(id, { fillerContainer: null, fillerActive: false });
+  console.log(`[room] ${room.stream} 主源恢复，已自动切回`);
 }
 
 async function stopAll(room) {
+  stopSourceMonitor(room.id);
+  clearFallbackTimer(room.id);
   await stopFiller(room);
   await stopSource(room);
   await stopForwards(room);
-  await removeContainer(`tc-${room.id}`).catch(() => { });
+  await _removeContainer(`tc-${room.id}`).catch(() => { });
   // 清理延时/音频/切播编排容器
   await stopDelay(room.stream).catch(() => { });
   await stopAudioNormalize(room.stream).catch(() => { });
   stopAudioMonitor(room.stream);
-  await stopSwitcher(room.stream).catch(() => { });
-  try { await zlm.stopRecord({ app: 'live', stream: room.stream }); } catch { }
+  await stopSwitcher(room.id).catch(() => { });
+  try { await _zlm.stopRecord({ app: 'live', stream: room.stream }); } catch { }
 }
