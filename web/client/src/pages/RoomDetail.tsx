@@ -8,6 +8,7 @@ import UnifiedPlayer from '../components/Player/UnifiedPlayer';
 import { useConfigStore, resolvePlayBase } from '../stores/configStore';
 import { useRoomStore } from '../stores/roomStore';
 import ReconcilePanel from '../components/ReconcilePanel';
+import { buildSourceConfig } from '../lib/sourceConfig';
 
 const STATUS_META: any = {
   pending: { label: '未开始', color: 'default', dot: 'pending', text: 'var(--lp-text-secondary)', desc: '房间已创建，等待配置就绪' },
@@ -537,21 +538,7 @@ function SourceTab({ room, onSave }: any) {
               <Button type="primary" onClick={async () => {
                 try {
                   const v: any = await form.validateFields();
-                  let cfg: any;
-                  if (v.mode === 'push') {
-                    cfg = { mode: 'push', autoRetry: v.autoRetry ?? true };
-                  } else {
-                    const urls = (v.urls || []).map((u: string) => (u || '').trim()).filter(Boolean);
-                    cfg = { mode: 'pull', type: v.type, autoRetry: v.autoRetry ?? true };
-                    if (urls.length <= 1) cfg.url = urls[0] || '';
-                    else cfg.urls = urls;
-                    if (v.failover?.enabled && urls.length > 1) {
-                      cfg.failover = { enabled: true, strategy: v.failover.strategy || 'auto', autoRevert: v.failover.autoRevert ?? true };
-                    } else {
-                      cfg.failover = { enabled: false };
-                    }
-                  }
-                  await onSave('source', cfg);
+                  await onSave('source', buildSourceConfig(v));
                   setEditing(false);
                 } catch { message.error('请填写完整'); }
               }}>保存</Button>
