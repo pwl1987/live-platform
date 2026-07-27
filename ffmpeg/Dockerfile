@@ -9,7 +9,9 @@ RUN sed -i 's|http://archive.ubuntu.com|http://mirrors.aliyun.com|g; s|http://se
     apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates nodejs cpulimit util-linux && rm -rf /var/lib/apt/lists/*
 
 # 非 root 用户（uid 1000 匹配常见宿主 ubuntu 用户，便于写宿主挂载的 /record；详见 Story 2.2 AC4 / FR-16）
-RUN useradd -m -u 1000 -s /usr/sbin/nologin ffmpeg
+# ubuntu:24.04 基础镜像已内置 uid 1000 的 ubuntu 用户，故仅在 uid 1000 空闲时创建名为 ffmpeg 的用户，
+# 否则直接复用既有 uid 1000 用户（compose 以 user:"1000:1000" 按 uid 运行，用户名无所谓）。
+RUN id -u 1000 >/dev/null 2>&1 && echo "uid 1000 已存在，复用" || useradd -m -u 1000 -s /usr/sbin/nologin ffmpeg
 
 # 拷贝 ffmpeg-as-a-Service 应用（compose 的 ffmpeg 服务以 entrypoint 覆盖运行它）
 COPY service/ /app/service/
