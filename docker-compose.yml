@@ -25,10 +25,12 @@ services:
       - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
       - FFMPEG_CPU_LIMIT=2
     # ===== 2-2 资源限额（NFR-RES-01）：ffmpeg 服务整体限制 =====
+    # 注意：cpus 上限须 <= CI runner 可用核数（GitHub 托管 runner 为 2 核），超出会被 Docker 拒绝启动；
+    # 与 web/zlm 服务的 2.0 保持一致，避免 e2e 门禁在 2 核 runner 上启动失败。
     deploy:
       resources:
         limits:
-          cpus: "4.0"
+          cpus: "2.0"
           memory: 2G
     # ===== 2-2 安全收敛（NFR-SEC-01 / FR-16）：非 root + 降权 + 只读根 + tmpfs =====
     cap_drop:
