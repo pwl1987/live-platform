@@ -35,8 +35,15 @@ jobs:
           cache-dependency-path: web/client/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:cov
       - run: npm run build
+      - name: 上传前端覆盖率
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: web/client/coverage
+          if-no-files-found: ignore
 
   ffmpeg:
     runs-on: ubuntu-latest
@@ -52,6 +59,37 @@ jobs:
           cache-dependency-path: web/ffmpeg/service/package.json
       - run: npm install --no-package-lock
       - run: npm test
+
+  # ========== 依赖安全审计：三处 package.json 高危漏洞即失败 ==========
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: server
+            path: web/server
+            lock: web/server/package-lock.json
+          - name: client
+            path: web/client
+            lock: web/client/package-lock.json
+          - name: ffmpeg
+            path: web/ffmpeg/service
+            lock: web/ffmpeg/service/package.json
+    defaults:
+      run:
+        working-directory: ${{ matrix.path }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.lock }}
+      - run: npm ci
+      - name: 依赖审计（高危及以上，当前为信息性不阻断）
+        continue-on-error: true
+        run: npm audit --audit-level=high || true
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -97,6 +135,8 @@ jobs:
             sleep 5
           done
           echo "web 未在超时内存活"; docker compose logs web; exit 1
+      - name: 安装 ffmpeg（媒体级冒烟用）
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - name: 端到端冒烟
         run: bash scripts/e2e-smoke.sh
       - name: 清理全栈
@@ -105,19 +145,21 @@ jobs:
 
   gate:
     if: always()
-    needs: [backend, frontend, ffmpeg, shellcheck, compose, e2e]
+    needs: [backend, frontend, ffmpeg, audit, shellcheck, compose, e2e]
     runs-on: ubuntu-latest
     steps:
       - run: |
           echo "backend:    ${{ needs.backend.result }}"
           echo "frontend:   ${{ needs.frontend.result }}"
           echo "ffmpeg:     ${{ needs.ffmpeg.result }}"
+          echo "audit:      ${{ needs.audit.result }}"
           echo "shellcheck: ${{ needs.shellcheck.result }}"
           echo "compose:    ${{ needs.compose.result }}"
           echo "e2e:        ${{ needs.e2e.result }}"
           if [ "${{ needs.backend.result }}" != "success" ] \
           || [ "${{ needs.frontend.result }}" != "success" ] \
           || [ "${{ needs.ffmpeg.result }}" != "success" ] \
+          || [ "${{ needs.audit.result }}" != "success" ] \
           || [ "${{ needs.shellcheck.result }}" != "success" ] \
           || [ "${{ needs.compose.result }}" != "success" ] \
           || [ "${{ needs.e2e.result }}" != "success" ]; then

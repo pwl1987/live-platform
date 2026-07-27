@@ -14,9 +14,16 @@ RUN npm run build
 FROM node:24-slim AS runtime
 WORKDIR /app
 
+# better-sqlite3 在 Node 24 暂无官方预编译二进制，npm 会回退到从源码编译，
+# 需要 python3 + 构建工具链；安装依赖并在编译完成后清理，避免污染运行时镜像。
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3 \
+    && rm -rf /var/lib/apt/lists/*
+
 # 安装后端依赖
 COPY server/package.json server/package-lock.json* ./
-RUN npm install --production
+RUN npm install --production \
+    && apt-get purge -y --auto-remove build-essential python3 \
+    && rm -rf /var/lib/apt/lists/*
 
 # 复制后端代码
 COPY server/ ./

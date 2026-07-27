@@ -15,8 +15,8 @@ export default function Login({ onOk }: { onOk: () => void }) {
     setLoading(true);
     setErr(null);
     try {
-      const r: any = await api.login(v.password);
-      if (r.twoFactorRequired) {
+      const r = await api.login(v.password);
+      if (r.data.twoFactorRequired) {
         setTwoFactor(true);
         return;
       }
