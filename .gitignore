@@ -23,7 +23,6 @@ config/password.json
 config/session-secret.json
 config/backup-private.pem
 config/zlm-config.ini
-zlm/conf/config.ini
 
 # ---------- Backups / Media / Runtime data ----------
 backups/
