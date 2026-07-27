@@ -1,7 +1,7 @@
 // 插播管理 - ffmpeg streamselect 无缝切换
 // 架构：主流和插播文件各推到 ZLM 内部流，编排 ffmpeg 用 streamselect 切换输出
 import { createCrudStore } from './store.js';
-import { createAndStart, removeContainer, inspectContainer } from './docker-orchestrator.js';
+import { dispatchJob, cancelJobDispatch, queryJobStatus } from './job-dispatch.js';
 
 const store = createCrudStore('insert-plans.json', []);
 
@@ -9,7 +9,7 @@ const store = createCrudStore('insert-plans.json', []);
 // 主流: rtmp://zlm:1935/app/main
 // 插播: 本地文件 -> 由编排 ffmpeg 同时输入
 // 输出: rtmp://zlm:1935/app/output （对外拉流的流名）
-async function startInsertPlan(plan) {
+export async function startInsertPlan(plan) {
   const mainUrl = `rtmp://zlm:1935/${plan.app}/${plan.mainStream}`;
   const outUrl = `rtmp://zlm:1935/${plan.app}/${plan.outputStream}`;
   const adFile = plan.adFile; // /media/videos/xxx.mp4
@@ -28,11 +28,8 @@ async function startInsertPlan(plan) {
     '-f', 'flv', outUrl,
   ];
 
-  const result = await createAndStart({
-    name: `insert-${plan.id}`,
-    cmd,
-  });
-  return { containerId: result.id, containerName: result.name, currentSource: 'main' };
+  const result = await dispatchJob({ type: 'insert', name: `insert-${plan.id}`, cmd });
+  return { containerId: result.id, containerName: result.containerName || result.id, currentSource: 'main' };
 }
 
 export const inserts = {
@@ -45,7 +42,7 @@ export const inserts = {
   update: (id, patch) => store.update(id, patch),
   remove: async (id) => {
     const p = store.get(id);
-    if (p?.active) await removeContainer(`insert-${id}`);
+    if (p?.active) await cancelJobDispatch(`insert-${id}`);
     return store.remove(id);
   },
   start: async (id) => {
@@ -58,7 +55,7 @@ export const inserts = {
   stop: async (id) => {
     const p = store.get(id);
     if (!p || !p.active) return p;
-    await removeContainer(`insert-${id}`);
+    await cancelJobDispatch(`insert-${id}`);
     return store.update(id, { active: false, containerId: null });
   },
   // 手动切换到插播/主流（重启容器改 map，简化实现）
@@ -68,5 +65,5 @@ export const inserts = {
     // 简化：重启容器（完整方案应改用 zmqsend 动态切换，这里记录状态）
     return store.update(id, { currentSource: source });
   },
-  status: (id) => inspectContainer(`insert-${id}`),
+  status: (id) => queryJobStatus(`insert-${id}`),
 };

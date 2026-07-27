@@ -45,7 +45,7 @@ function positionToXY(position, _scaleW = 0) {
 
 // 根据房间启用的角标列表，生成 ffmpeg filter_complex 片段
 // 返回 { videoFilter: "[v0][l1]overlay=...[v1];...", needsInputs: ['/media/...'] }
-export function buildOverlayFilter(enabledOverlays) {
+export function buildOverlayFilter(enabledOverlays, opts = {}) {
   if (!enabledOverlays || enabledOverlays.length === 0) return { videoFilter: null, extraInputs: [] };
 
   const filters = [];
@@ -92,6 +92,16 @@ export function buildOverlayFilter(enabledOverlays) {
     }
   }
 
+  if (opts.format === 'vf') {
+    // 仅文字类（ticker/textbar/badge）可直接追加到 -vf 链（无额外输入）；logo 需图片输入，vf 模式跳过（R4）
+    const vfFilters = filters
+      .filter((f) => !f.includes('overlay=') && !f.includes('[s'))
+      .map((f) => {
+        const m = f.match(/^\s*\[[^\]]+\](.*?)(\[[^\]]+\])?\s*$/);
+        return m ? m[1] : f;
+      });
+    return { videoFilter: vfFilters.join(',') || null };
+  }
   return {
     // 返回最后的输出标签（供 -map 使用）
     outputLabel: prevLabel === '0:v' ? null : prevLabel,

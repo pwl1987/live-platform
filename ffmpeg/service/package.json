@@ -1,0 +1,14 @@
+{
+  "name": "lp-ffmpeg-service",
+  "version": "1.0.0",
+  "description": "ffmpeg-as-a-Service: 常驻进程，经 Unix Domain Socket 接收 job 并 spawn ffmpeg 子进程",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}

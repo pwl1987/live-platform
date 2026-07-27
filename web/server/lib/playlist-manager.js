@@ -3,7 +3,7 @@
 import { createCrudStore } from './store.js';
 import fs from 'fs';
 import path from 'path';
-import { createAndStart, removeContainer, inspectContainer } from './docker-orchestrator.js';
+import { dispatchJob, cancelJobDispatch, queryJobStatus } from './job-dispatch.js';
 
 const store = createCrudStore('playlists.json', []);
 // list.txt 写到 config/playlists（web 容器内 = /app/config/playlists，对应宿主机 config/playlists）
@@ -30,7 +30,7 @@ function buildListFile(channel) {
 }
 
 // 启动假直播
-async function startPlaylist(channel) {
+export async function startPlaylist(channel) {
   const containerName = `playlist-${channel.id}`;
   // 写 list.txt
   const listFile = path.join(LIST_DIR, `${channel.id}.txt`);
@@ -58,12 +58,9 @@ async function startPlaylist(channel) {
     ];
   }
 
-  // 注意：config 目录已在 docker-orchestrator 默认挂载（/config），无需额外 mounts
-  const result = await createAndStart({
-    name: containerName,
-    cmd,
-  });
-  return { containerId: result.id, containerName: result.name };
+  // 注意：config 目录已在 ffmpeg 服务 compose 挂载（/config），无需额外 mounts
+  const result = await dispatchJob({ type: 'fake-live', name: containerName, cmd });
+  return { containerId: result.id, containerName: result.containerName || result.id };
 }
 
 export const playlists = {
@@ -76,7 +73,7 @@ export const playlists = {
   update: (id, patch) => store.update(id, patch),
   remove: async (id) => {
     const c = store.get(id);
-    if (c?.active) await removeContainer(`playlist-${id}`).catch(() => {});
+    if (c?.active) await cancelJobDispatch(`playlist-${id}`).catch(() => {});
     return store.remove(id);
   },
   start: async (id) => {
@@ -90,8 +87,8 @@ export const playlists = {
   stop: async (id) => {
     const c = store.get(id);
     if (!c || !c.active) return c;
-    await removeContainer(`playlist-${id}`);
+    await cancelJobDispatch(`playlist-${id}`);
     return store.update(id, { active: false, containerId: null });
   },
-  status: async (id) => inspectContainer(`playlist-${id}`),
+  status: async (id) => queryJobStatus(`playlist-${id}`),
 };

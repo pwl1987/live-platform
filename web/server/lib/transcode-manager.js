@@ -3,7 +3,9 @@
 // Story 3-1：转码命令集中为可配置项（TRANSCODE_*，见 lib/tuning.js），
 //   支持硬件加速探测（vaapi/nvenc）失败回退软件 x264，GOP/超低延迟/CRF/码率控制。
 import { createCrudStore } from './store.js';
-import { createAndStart, removeContainer, inspectContainer } from './docker-orchestrator.js';
+import { dispatchJob, cancelJobDispatch, queryJobStatus, useJobSubmit } from './job-dispatch.js';
+import { getCapabilities } from './ffmpeg-client.js';
+import { buildOverlayFilter } from './overlay-manager.js';
 import { getTuning } from './tuning.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -80,12 +82,30 @@ async function hasHwaccel(name) {
   }
 }
 
+// 单测可经 __setCapabilities 注入，验证 detectHwAccel 服务侧探测（无需真实 socket）。
+let _getCapabilities = getCapabilities;
+export function __setCapabilities(fn) {
+  _getCapabilities = fn || getCapabilities;
+}
+
 export async function detectHwAccel(preferred = 'auto') {
   if (!preferred || preferred === 'none') return null;
   // 显式指定：信任操作人员配置（容器内置 ffmpeg 即具备对应能力）
   if (preferred === 'nvenc') return 'h264_nvenc';
   if (preferred === 'vaapi') return 'h264_vaapi';
-  // auto：探测本机 ffmpeg 硬件加速能力，失败保守回退软件
+  // auto：探测「真正执行 ffmpeg 的容器」硬件加速能力（R3）。
+  // 服务路径优先问服务侧能力；服务不可达回退本地探测，保证 docker 回退路径行为等价。
+  if (useJobSubmit()) {
+    try {
+      const caps = await _getCapabilities({ retries: 0 });
+      const list = Array.isArray(caps?.hwaccels) ? caps.hwaccels : [];
+      if (list.includes('cuda')) return 'h264_nvenc';
+      if (list.includes('vaapi')) return 'h264_vaapi';
+      return null;
+    } catch {
+      // 服务不可达：落入下方本地探测回退
+    }
+  }
   if (await hasHwaccel('cuda')) return 'h264_nvenc';
   if (await hasHwaccel('vaapi')) return 'h264_vaapi';
   return null;
@@ -112,12 +132,20 @@ function resolveTranscodeParams(tc) {
 }
 
 // 启动转码容器
-async function startTranscode(tc) {
+export async function startTranscode(tc) {
   const params = resolveTranscodeParams(tc);
   const hwEncoder = await detectHwAccel(getTuning().transcode.TRANSCODE_HWACCEL);
   const cmd = buildTranscodeArgs({ ...params, hwEncoder });
-  const result = await createAndStart({ name: `transcode-${tc.id}`, cmd });
-  return { containerId: result.id, containerName: result.name, outputStream: `${tc.sourceStream}_${tc.suffix || 'transcode'}`, hwEncoder };
+  // T9 角标最小接线：文字类角标随转码 job 携带（vf 模式追加到 -vf 链；logo 需图片输入，留后续 story）
+  if (tc.overlays && tc.overlays.length) {
+    const { videoFilter } = buildOverlayFilter(tc.overlays, { format: 'vf' });
+    if (videoFilter) {
+      const i = cmd.indexOf('-vf');
+      if (i >= 0) cmd[i + 1] = `${cmd[i + 1]},${videoFilter}`;
+    }
+  }
+  const result = await dispatchJob({ type: 'transcode', name: `transcode-${tc.id}`, cmd });
+  return { containerId: result.id, containerName: result.containerName || result.id, outputStream: `${tc.sourceStream}_${tc.suffix || 'transcode'}`, hwEncoder };
 }
 
 export const transcodes = {
@@ -130,7 +158,7 @@ export const transcodes = {
   update: (id, patch) => store.update(id, patch),
   remove: async (id) => {
     const t = store.get(id);
-    if (t?.active) await removeContainer(`transcode-${id}`);
+    if (t?.active) await cancelJobDispatch(`transcode-${id}`);
     return store.remove(id);
   },
   start: async (id) => {
@@ -143,8 +171,8 @@ export const transcodes = {
   stop: async (id) => {
     const t = store.get(id);
     if (!t || !t.active) return t;
-    await removeContainer(`transcode-${id}`);
+    await cancelJobDispatch(`transcode-${id}`);
     return store.update(id, { active: false, containerId: null });
   },
-  status: (id) => inspectContainer(`transcode-${id}`),
+  status: (id) => queryJobStatus(`transcode-${id}`),
 };

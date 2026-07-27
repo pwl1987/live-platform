@@ -1,0 +1,219 @@
+// ffmpeg-as-a-Service 客户端：web 经 Unix Domain Socket 向 ffmpeg 服务派 job（Story 2.2 / FR-7 S0 同机）。
+// 严禁回退 raw docker.sock（AD-7）：连接失败直接报错，绝不经 docker 编排兜底。
+import net from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { splitNdjson } from './ndjson.js';
+
+const DEFAULT_SOCK = process.env.FFMPEG_SOCK_PATH || '/run/ffmpeg/ffmpeg.sock';
+
+// 构造 NDJSON job 消息（纯函数，便于单测）。
+export function buildJobMessage({ id = randomUUID(), type, cmd, env = {}, timeoutMs, cpuLimit, memLimit } = {}) {
+  if (!Array.isArray(cmd) || cmd.length === 0) {
+    throw new Error('cmd 必须是非空参数数组');
+  }
+  const msg = { id, cmd, env };
+  if (type != null) msg.type = type;
+  if (timeoutMs != null) msg.timeoutMs = timeoutMs;
+  if (cpuLimit != null) msg.cpuLimit = cpuLimit;
+  if (memLimit != null) msg.memLimit = memLimit;
+  return JSON.stringify(msg);
+}
+
+// 提交一个 ffmpeg job。
+// @returns {Promise<{status, events, exitCode?, signal?, stdout?, stderr?, error?}>}
+//   status 终态为 'done' | 'error'；events 为收到的全部 NDJSON 状态消息数组。
+export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, sock = DEFAULT_SOCK, retries = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    const events = [];
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve({ status: result.status, events, ...result });
+    };
+    let attempt = 0;
+    const connect = () => {
+      const socket = net.connect(sock);
+      socket.setEncoding('utf8');
+      let buf = '';
+      socket.on('connect', () => {
+        socket.write(buildJobMessage({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit }) + '\n');
+      });
+      socket.on('data', (chunk) => {
+        const { lines, remainder } = splitNdjson(chunk, buf);
+        buf = remainder;
+        for (const line of lines) {
+          let msg;
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          events.push(msg);
+          if (msg.status === 'done' || msg.status === 'error') {
+            socket.destroy();
+            finish(msg);
+          }
+        }
+      });
+      socket.on('error', (e) => {
+        socket.destroy();
+        if (attempt < retries) {
+          attempt += 1;
+          setTimeout(connect, 200);
+          return;
+        }
+        reject(
+          new Error(
+            `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
+          ),
+        );
+      });
+    };
+    connect();
+  });
+}
+
+// 取消一个在跑的 job：向 ffmpeg 服务发 {type:'cancel', id}，服务 SIGTERM 子进程，
+// 进程退出后回报 cancelled 终态（与原 submit 连接共享同一终态回报流）。
+export function cancelJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    const events = [];
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve({ status: result.status, events, ...result });
+    };
+    let attempt = 0;
+    const connect = () => {
+      const socket = net.connect(sock);
+      socket.setEncoding('utf8');
+      let buf = '';
+      socket.on('connect', () => {
+        socket.write(JSON.stringify({ type: 'cancel', id }) + '\n');
+      });
+      socket.on('data', (chunk) => {
+        const { lines, remainder } = splitNdjson(chunk, buf);
+        buf = remainder;
+        for (const line of lines) {
+          let msg;
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          events.push(msg);
+          if (msg.status === 'cancelled' || msg.status === 'error') {
+            socket.destroy();
+            finish(msg);
+          }
+        }
+      });
+      socket.on('error', (e) => {
+        socket.destroy();
+        if (attempt < retries) {
+          attempt += 1;
+          setTimeout(connect, 200);
+          return;
+        }
+        reject(
+          new Error(
+            `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
+          ),
+        );
+      });
+    };
+    connect();
+  });
+}
+
+// 查询某 job 状态：向 ffmpeg 服务发 {type:'query', id}，返回 registry 中该 job 的当前状态对象。
+export function queryJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    const connect = () => {
+      const socket = net.connect(sock);
+      socket.setEncoding('utf8');
+      let buf = '';
+      socket.on('connect', () => {
+        socket.write(JSON.stringify({ type: 'query', id }) + '\n');
+      });
+      socket.on('data', (chunk) => {
+        const { lines, remainder } = splitNdjson(chunk, buf);
+        buf = remainder;
+        for (const line of lines) {
+          let msg;
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          socket.destroy();
+          resolve(msg);
+          return;
+        }
+      });
+      socket.on('error', (e) => {
+        socket.destroy();
+        if (attempt < retries) {
+          attempt += 1;
+          setTimeout(connect, 200);
+          return;
+        }
+        reject(
+          new Error(
+            `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
+          ),
+        );
+      });
+    };
+    connect();
+  });
+}
+
+// 查询 ffmpeg 服务能力（硬件加速列表等）：向服务发 {type:'capabilities'}，
+// 返回服务回报的消息对象（通常含 {id:'capabilities', hwaccels:[...]}）。
+// 服务不可达时 reject（由调用方决定回退本地探测，AD-7 仍禁用 raw docker.sock 回退）。
+export function getCapabilities({ sock = DEFAULT_SOCK, retries = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    const connect = () => {
+      const socket = net.connect(sock);
+      socket.setEncoding('utf8');
+      let buf = '';
+      socket.on('connect', () => {
+        socket.write(JSON.stringify({ type: 'capabilities' }) + '\n');
+      });
+      socket.on('data', (chunk) => {
+        const { lines, remainder } = splitNdjson(chunk, buf);
+        buf = remainder;
+        for (const line of lines) {
+          let msg;
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          socket.destroy();
+          resolve(msg);
+          return;
+        }
+      });
+      socket.on('error', (e) => {
+        socket.destroy();
+        if (attempt < retries) {
+          attempt += 1;
+          setTimeout(connect, 200);
+          return;
+        }
+        reject(
+          new Error(
+            `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
+          ),
+        );
+      });
+    };
+    connect();
+  });
+}

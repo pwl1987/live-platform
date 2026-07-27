@@ -1,0 +1,109 @@
+// ffmpeg job 执行器：以参数化数组 spawn ffmpeg 子进程（AD-11：禁 shell 拼接、设超时）。
+// 子进程注入 LP_JOB_ID / LP_JOB_MARKER，便于 reaper 在崩溃重启后 adopt 在跑 job（衔接 Story AC3 / Epic 4）。
+// per-job 资源配额（FR-8）：CPU 用 cpulimit 做用户态 % 上限，内存用 prlimit --as 做地址空间上限；
+// 二进制缺失或无法解析时优雅降级（仅 -threads），保证 S0 可用性与 2.3 行为一致。
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+
+const DEFAULT_CPU_LIMIT = parseFloat(process.env.FFMPEG_CPU_LIMIT) || 1;
+const CPULIMIT_BIN = process.env.CPULIMIT_BIN || '/usr/bin/cpulimit';
+const PRLIMIT_BIN = process.env.PRLIMIT_BIN || '/usr/bin/prlimit';
+
+// 内存限额字符串（如 '512m'/'2g'）转字节数；非法返回 null（跳过 prlimit）。
+export function parseMemoryToBytes(memLimit) {
+  if (memLimit == null) return null;
+  const s = String(memLimit).trim().toLowerCase();
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*([kmgt])?b?$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  if (!Number.isFinite(n)) return null;
+  const unit = { '': 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4 }[m[2] || ''];
+  return Math.round(n * unit);
+}
+
+// 规整 cmd 为参数数组；若调用方未显式 -threads，则注入 -threads 跟随 CPU 限额（与 docker-orchestrator 一致）。
+// cpuLimit 传入时 -threads 跟随实际配额，保证与 cpulimit 的核数上限一致（FR-8.1 与 cpulimit 同源）。
+export function buildFfmpegArgs(cmd, cpuLimit) {
+  const args = Array.isArray(cmd) ? [...cmd] : String(cmd).split(' ').filter(Boolean);
+  if (!args.includes('-threads')) {
+    const threads = cpuLimit != null && Number.isFinite(cpuLimit) && cpuLimit > 0
+      ? Math.max(1, Math.round(cpuLimit))
+      : Math.max(1, Math.round(DEFAULT_CPU_LIMIT));
+    args.unshift('-threads', String(threads));
+  }
+  return args;
+}
+
+// 构建 per-job 配额包装前缀（纯函数，便于单测）：返回用于 spawn 的 argv 前缀数组，
+// 形如 ['cpulimit','-l',<pct>,'--','prlimit','--as=<bytes>','--']；二进制缺失/无效时省略对应项（降级）。
+export function buildQuotaPrefix({ cpuLimit, memLimit, cpulimitBin = CPULIMIT_BIN, prlimitBin = PRLIMIT_BIN } = {}) {
+  const prefix = [];
+  if (cpuLimit != null && Number.isFinite(cpuLimit) && cpuLimit > 0 && existsSync(cpulimitBin)) {
+    prefix.push(cpulimitBin, '-l', String(Math.max(1, Math.round(cpuLimit * 100))), '--');
+  }
+  const bytes = parseMemoryToBytes(memLimit);
+  if (bytes != null && existsSync(prlimitBin)) {
+    prefix.push(prlimitBin, `--as=${bytes}`, '--');
+  }
+  return prefix;
+}
+
+// 单测可经 __setQuotaPrefix 注入，验证 runJob 的配额包装（无需真实 cpulimit/prlimit 二进制）。
+let _quotaPrefix = buildQuotaPrefix;
+export function __setQuotaPrefix(fn) {
+  _quotaPrefix = fn || buildQuotaPrefix;
+}
+
+// 运行一个 ffmpeg job。
+// @param {object} job { id, cmd, env?, timeoutMs?, cpuLimit?, memLimit?, jobType? }
+//   - cpuLimit: 内核数（经 cpulimit 做 CPU% 上限）
+//   - memLimit: 内存限额字符串（如 '512m'，经 prlimit --as 做地址空间上限）
+// @param {object} [hooks] { emit?(ev), onSpawn?(pid) } 每个 stdout/stderr 数据块回报一次 status:'running' 事件
+// @returns {Promise<{id,status,exitCode,signal?,stdout,stderr,error?}>}
+export function runJob(job, hooks = {}) {
+  const { id, cmd, env = {}, timeoutMs, jobType, cpuLimit, memLimit } = job;
+  const FFMPEG_BIN = process.env.FFMPEG_BIN || 'ffmpeg';
+  const args = buildFfmpegArgs(cmd, cpuLimit);
+  // per-job 配额包装（FR-8）：前缀存在时以 cpulimit/prlimit 作为入口，其转发 SIGTERM 至 ffmpeg。
+  const prefix = _quotaPrefix({ cpuLimit, memLimit });
+  const command = prefix.length ? prefix[0] : FFMPEG_BIN;
+  const fullArgs = prefix.length ? [...prefix.slice(1), ...args] : args;
+  const childEnv = { ...process.env, ...env, LP_JOB_ID: String(id), LP_JOB_MARKER: 'live-platform', LP_JOB_TYPE: jobType || env.LP_JOB_TYPE || 'unknown' };
+
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve({ id, stdout, stderr, ...result });
+    };
+
+    const child = spawn(command, fullArgs, {
+      env: childEnv,
+      // spawn 的 timeout 选项会在超时时向子进程发 SIGTERM 并触发 close(signal)
+      timeout: timeoutMs && timeoutMs > 0 ? timeoutMs : undefined,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    hooks.onSpawn?.(child.pid);
+
+    const onData = (stream, chunk) => {
+      const text = chunk.toString();
+      if (stream === 'stdout') stdout += text;
+      else stderr += text;
+      hooks.emit?.({ id, status: 'running', log: text });
+    };
+    child.stdout.on('data', (c) => onData('stdout', c));
+    child.stderr.on('data', (c) => onData('stderr', c));
+
+    child.on('error', (e) => {
+      finish({ status: 'error', exitCode: null, error: e.message });
+    });
+
+    child.on('close', (code, signal) => {
+      const status = code === 0 ? 'done' : 'error';
+      finish({ status, exitCode: code, signal: signal || null });
+    });
+  });
+}

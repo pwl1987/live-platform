@@ -37,14 +37,17 @@ function parseMemoryLimit(str, fallbackBytes) {
 // 构建 ffmpeg 容器创建 spec（纯函数，便于单测，不触达 docker.sock）
 // 安全收敛（NFR-RES-01，闭合宏观 S3 缺口）：
 //   CapDrop ALL + 只读根 + /tmp tmpfs（无执行/无 suid）+ 资源限额；-threads 跟随 CPU 限额注入
-function buildContainerSpec({ cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT }) {
-  const allMounts = [
+function buildContainerSpec({ cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_LIMIT, memLimit = FFMPEG_MEM_LIMIT, skipDefaultMounts = false }) {
+  const defaultMounts = skipDefaultMounts ? [] : [
     // 素材库（只读）- 用宿主机绝对路径挂载（docker-orchestrator 创建容器需要宿主机路径）
     { Type: 'bind', Source: HOST_MEDIA_PATH, Target: '/media', ReadOnly: true },
     // 录制目录（可写）
     { Type: 'bind', Source: HOST_RECORD_PATH, Target: '/record' },
     // 配置目录（播放列表 list.txt）- 宿主机路径
     { Type: 'bind', Source: HOST_CONFIG_PATH, Target: '/config', ReadOnly: true },
+  ];
+  const allMounts = [
+    ...defaultMounts,
     ...mounts.map((m) => ({ Type: 'bind', Source: m.source, Target: m.target, ReadOnly: !!m.readOnly })),
   ];
 
@@ -75,7 +78,7 @@ function buildContainerSpec({ cmd, mounts = [], env = [], cpuLimit = FFMPEG_CPU_
 }
 
 // 创建并启动一个容器
-async function createAndStart({ name, cmd, mounts = [], env = [] }) {
+async function createAndStart({ name, cmd, mounts = [], env = [], skipDefaultMounts = false, cpuLimit, memLimit }) {
   if (!PROXY_URL || !docker) {
     throw new Error('[docker] DOCKER_PROXY_URL 未配置：web 禁止直连 raw docker.sock（E-01）。请经 docker-socket-proxy 暴露受限 API。');
   }
@@ -83,7 +86,7 @@ async function createAndStart({ name, cmd, mounts = [], env = [] }) {
   // 先清理同名旧容器
   await removeContainer(containerName).catch(() => {});
 
-  const body = buildContainerSpec({ name, cmd, mounts, env });
+  const body = buildContainerSpec({ name, cmd, mounts, env, skipDefaultMounts, cpuLimit, memLimit });
 
   // 创建
   let createRes;

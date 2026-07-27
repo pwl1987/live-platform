@@ -1,10 +1,49 @@
 services:
-  # ========== ffmpeg 基础镜像（供 web 编排器动态创建容器使用）==========
+  # ========== ffmpeg 常驻服务（ffmpeg-as-a-Service，Story 2.2）==========
+  # 替代“每次转码临时起容器”：常驻进程经 Unix Domain Socket 收 job 并 spawn ffmpeg。
+  # 注意：docker-socket-proxy / docker-orchestrator 仍保留（M3 迁移安全），待 2.3/2.1 再切换。
   ffmpeg:
     build: ./ffmpeg
     image: live-platform-ffmpeg:latest
-    # 仅用于构建镜像，不实际运行
-    profiles: [ "build-only" ]
+    container_name: lp-ffmpeg
+    restart: always
+    # 覆盖基础镜像的 ENTRYPOINT（仍维持 ["ffmpeg"] 供 orchestrator 临时容器使用）
+    entrypoint: ["node", "/app/service/server.js"]
+    user: "1000:1000"
+    # 挂载为 compose 级静态绑定：相对路径在 compose 文件所在目录解析即宿主机绝对路径，
+    # 与 web 服务一致；区别于 docker-orchestrator 经 docker.sock 编程创建容器时须用 HOST_* 环境变量（AD-3）。
+    volumes:
+      - ./media:/media:ro
+      - ./data/record:/record
+      - ./config:/config:ro
+      - ./backups:/app/backups:ro
+      - ffmpeg_sock:/run/ffmpeg
+    environment:
+      - FFMPEG_SOCK_PATH=/run/ffmpeg/ffmpeg.sock
+      - HOST_MEDIA_PATH=${HOST_MEDIA_PATH:-/home/ubuntu/live-platform/media}
+      - HOST_RECORD_PATH=${HOST_RECORD_PATH:-/home/ubuntu/live-platform/data/record}
+      - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
+      - FFMPEG_CPU_LIMIT=2
+    # ===== 2-2 资源限额（NFR-RES-01）：ffmpeg 服务整体限制 =====
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 2G
+    # ===== 2-2 安全收敛（NFR-SEC-01 / FR-16）：非 root + 降权 + 只读根 + tmpfs =====
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/ffmpeg/ffmpeg.sock || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
 
   # ========== ZLMediaKit 流媒体内核 ==========
   zlm:
@@ -85,6 +124,8 @@ services:
       - ./backups:/app/backups
       # SQLite 数据库（如启用 STORE_DRIVER=sqlite，挂载 data 目录持久化 store.db）
       - ./data:/app/data
+      # ffmpeg 服务 socket（web 经此派 job，同机 Unix Domain Socket）
+      - ffmpeg_sock:/run/ffmpeg
     environment:
       - NODE_ENV=production
       - ZLM_HOST=zlm
@@ -115,6 +156,8 @@ services:
       - HOST_RECORD_PATH=${HOST_RECORD_PATH:-/home/ubuntu/live-platform/data/record}
       - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
       - DOCKER_NETWORK=live-platform_default
+      # ===== 2-2 ffmpeg-as-a-Service：web 经此 socket 派 job（AD-7 禁止回退 raw docker.sock）=====
+      - FFMPEG_SOCK_PATH=/run/ffmpeg/ffmpeg.sock
       # E-01：经 docker-socket-proxy 暴露受限 Docker API，禁止挂载 raw socket
       - DOCKER_PROXY_URL=http://docker-socket-proxy:2375
     # ===== 2-1 容器资源限额（NFR-RES-01）：web 控制台限制，避免单服务吃满宿主 =====
@@ -131,8 +174,16 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
-      - docker-socket-proxy
-      - zlm
+      docker-socket-proxy:
+        condition: service_started
+      zlm:
+        condition: service_started
+      ffmpeg:
+        condition: service_started
 
 # 自定义网络（容器间通过服务名互访）
 # ZLM hook 回调地址用 http://web:3000/api/hook/...
+
+# 共享命名卷：web 与 ffmpeg 服务通过其中的 Unix Domain Socket 通信
+volumes:
+  ffmpeg_sock:
