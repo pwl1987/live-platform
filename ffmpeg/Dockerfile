@@ -13,6 +13,14 @@ RUN sed -i 's|http://archive.ubuntu.com|http://mirrors.aliyun.com|g; s|http://se
 # 否则直接复用既有 uid 1000 用户（compose 以 user:"1000:1000" 按 uid 运行，用户名无所谓）。
 RUN id -u 1000 >/dev/null 2>&1 && echo "uid 1000 已存在，复用" || useradd -m -u 1000 -s /usr/sbin/nologin ffmpeg
 
+# 确保 node 运行时存在：Ubuntu 的 nodejs 包只提供 nodejs 二进制，而 ffmpeg 服务/临时容器
+# 可能以 node 调用；仅当 node 缺失时软链，避免覆盖既有二进制或产生自环软链。
+RUN if ! command -v node >/dev/null 2>&1; then \
+      NB="$(command -v nodejs)"; \
+      if [ -z "$NB" ]; then echo "FATAL: nodejs 未安装，无法建立 node 软链" >&2; exit 1; fi; \
+      ln -sf "$NB" /usr/bin/node; \
+    fi
+
 # 让 ffmpeg 服务（以 uid 1000 运行）能在 ffmpeg_sock 命名卷中创建 unix socket：
 # 该卷挂载点默认 root:root 0755，uid 1000 无写权限会导致 socket 创建失败，
 # 进而 /api/health 的 ffmpeg 探活返回 503。此处将镜像内 /run/ffmpeg 设为 0777（world-writable），
