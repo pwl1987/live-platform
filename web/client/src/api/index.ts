@@ -12,8 +12,8 @@ let csrfToken: string | null = null;
 async function ensureCsrf(): Promise<void> {
   if (csrfToken) return;
   try {
-    const r = await http.get<{ token?: string }>('/csrf-token');
-    csrfToken = r.data?.token ?? null;
+    const r: any = await http.get<{ token?: string }>('/csrf-token');
+    csrfToken = r.token ?? null;
   } catch {
     csrfToken = null;
   }

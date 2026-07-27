@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'node:crypto';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pwtest-'));
 
@@ -56,4 +57,37 @@ test('首次启动：异步生成强密码并落盘', async () => {
     assert.equal(bad.ok, false); // 生成的密码不是 'anything'
     assert.ok(fs.existsSync(file), '首次启动应生成 password 文件');
   } finally { restore(); }
+});
+
+// ===== 两步验证（2FA / TOTP） =====
+function totp(secret, time = Math.floor(Date.now() / 1000)) {
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const dec = (s) => { s = s.toUpperCase().replace(/=+$/, ''); let b = 0, v = 0; const o = []; for (const c of s) { const i = B32.indexOf(c); if (i < 0) continue; v = (v << 5) | i; b += 5; if (b >= 8) { o.push((v >>> (b - 8)) & 0xff); b -= 8; } } return Buffer.from(o); };
+  const counter = Math.floor(time / 30);
+  const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(counter));
+  const h = crypto.createHmac('sha1', dec(secret)).update(buf).digest();
+  const off = h[h.length - 1] & 0x0f;
+  return ((h.readUInt32BE(off) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
+}
+
+test('2FA：TOTP 密钥生成与校验自洽', async () => {
+  const { mod } = await loadPwd({});
+  const { secret, otpauth } = mod.generateTwoFactorSecret('tester');
+  assert.match(secret, /^[A-Z2-7]+$/);
+  assert.ok(otpauth.startsWith('otpauth://totp/'));
+  assert.equal(mod.verifyTotp(secret, totp(secret)), true);
+  assert.equal(mod.verifyTotp(secret, '000000'), false);
+});
+
+test('2FA：启用/校验/恢复码/禁用 全链路', async () => {
+  const { mod } = await loadPwd({});
+  await mod.setPassword('NewStrong123!');
+  const { secret } = mod.generateTwoFactorSecret();
+  const { recoveryCodes } = await mod.enableTwoFactor(secret, totp(secret));
+  assert.equal(recoveryCodes.length, 10);
+  assert.equal(await mod.verifyTwoFactor(totp(secret)), true);
+  assert.equal(await mod.consumeRecoveryCode(recoveryCodes[0]), true);
+  assert.equal(await mod.consumeRecoveryCode(recoveryCodes[0]), false);
+  await mod.disableTwoFactor(totp(secret));
+  assert.equal(await mod.verifyTwoFactor(totp(secret)), false);
 });
