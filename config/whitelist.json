@@ -4,9 +4,7 @@
     "::1"
   ],
   "playIps": [],
-  "tokens": [
-    "testtoken123"
-  ],
+  "tokens": [],
   "wangsuNodes": [],
   "publishAuthMode": "off",
   "playAuthMode": "off"
