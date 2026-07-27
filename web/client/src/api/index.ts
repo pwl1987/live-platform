@@ -31,12 +31,21 @@ http.interceptors.request.use(async (config: any) => {
 
 export const api = {
   login: (p: string) => { csrfToken = null; return http.post('/login', { password: p }); },
+  login2fa: (code: string, recovery = false) => http.post('/login/2fa', recovery ? { recoveryCode: code } : { code }),
   logout: () => http.post('/logout'),
   me: () => http.get('/me'),
   dashboard: () => http.get('/dashboard'),
   health: () => http.get('/health'),
   streams: () => http.get('/streams'),
   auth: { get: () => http.get('/auth'), update: (d: any) => http.put('/auth', d), changePassword: (newPwd: string) => http.post('/change-password', { newPassword: newPwd }) },
+  // 两步验证（2FA）
+  twoFactor: {
+    status: () => http.get('/2fa/status'),
+    setup: (label?: string) => http.post('/2fa/setup', label ? { label } : {}),
+    confirm: (token: string) => http.post('/2fa/confirm', { token }),
+    disable: (token: string) => http.post('/2fa/disable', { token }),
+    regenerate: (token: string) => http.post('/2fa/recovery/regenerate', { token }),
+  },
   // 审计日志（F-08）
   audit: {
     list: (params: any = {}) => http.get('/audit', { params }),
