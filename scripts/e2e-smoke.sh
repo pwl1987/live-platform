@@ -104,10 +104,12 @@ media_probe() {
     -c:a aac -f flv "rtmp://127.0.0.1:${ZLM_PUB_RTMP}/live/$stream" &
   local FF="$!"
   # 等 ZLM 打包 HLS 并被 ffprobe 解到 video 流
+  # 注意 HLS 地址格式为 /live/<stream>/hls.m3u8（与前端 url-generator/UnifiedPlayer 一致），
+  # 而非 /live/<stream>.m3u8，否则 ffprobe 直接 404。
   local ok=0
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 30); do
     if ffprobe -v error -show_entries stream=codec_type -of csv=p=0 \
-        "http://127.0.0.1:${ZLM_PUB_HTTP}/live/$stream.m3u8" 2>/dev/null \
+        "http://127.0.0.1:${ZLM_PUB_HTTP}/live/$stream/hls.m3u8" 2>/dev/null \
         | grep -q video; then ok=1; break; fi
     sleep 2
   done
