@@ -29,6 +29,11 @@ RUN mkdir -p /run/ffmpeg && chmod 0777 /run/ffmpeg
 
 # 拷贝 ffmpeg-as-a-Service 应用（compose 的 ffmpeg 服务以 entrypoint 覆盖运行它）
 COPY service/ /app/service/
+# 修正 service/ 权限：源文件在宿主机可能为 660（group ubuntu 私有），COPY 后 owner 变 root 且
+# others 无任何权限；容器以 uid 1000 运行 sh 解释执行 entrypoint、node 读取 server.js 时均会
+# "Permission denied" 重启循环。为整个目录开放 others 的读/执行位（目录需 x 才能进入，脚本需 x，
+# .js 仅需 r），entrypoint 再显式置为 0755。
+RUN chmod -R a+rX /app/service && chmod 0755 /app/service/entrypoint.sh
 
 # 默认 ENTRYPOINT 维持 ffmpeg：docker-orchestrator 创建的临时容器仍依赖之（M3 迁移安全）
 ENTRYPOINT ["ffmpeg"]
