@@ -124,6 +124,7 @@ media_probe() {
 media_probe
 
 echo "==> 登出 /api/logout"
-curl -fsS -b "$JAR" -X POST "$BASE/api/logout" >/dev/null
+curl -fsS -b "$JAR" -X POST "$BASE/api/logout" \
+  -H "x-csrf-token: $TOK" >/dev/null
 
 echo "✅ 端到端冒烟全部通过"
