@@ -8,19 +8,35 @@
 
 import { createHash } from 'node:crypto';
 
-// ===== CSP 指令（env 可微调 connect-src 白名单、report-uri） =====
+// ===== CSP 指令（env 可微调 connect-src / media-src 白名单、report-uri） =====
 export function buildCspDirectives() {
-  const allow = (process.env.CSP_CONNECT_ALLOW_LIST || '')
+  const connectAllow = (process.env.CSP_CONNECT_ALLOW_LIST || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const connectSrc = allow.length
-    ? ["'self'", ...allow]
+  const connectSrc = connectAllow.length
+    ? ["'self'", ...connectAllow]
     : ["'self'", 'ws:', 'wss:', 'http:', 'https:']; // 默认放开：浏览器直连 ZLM 拉流需跨域 fetch
+
+  // 媒体/图片跨域白名单：播放器直连 ZLM 拉流（HLS/FLV/TS，端口 ZLM_HTTP_PORT）与快照图片
+  // 来自与控制台页面（端口 3000）不同的源，必须放开 media-src / img-src，否则被 CSP 拦截
+  // 导致预览 404 / 黑屏。默认放开 http:/https:（与 connect-src 默认一致，浏览器直连 ZLM 必需）；
+  // 可用 CSP_MEDIA_ALLOW_LIST 收紧为具体源（如 http://10.30.50.71:8092）以减小暴露面。
+  const mediaAllow = (process.env.CSP_MEDIA_ALLOW_LIST || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const mediaSrc = mediaAllow.length
+    ? ["'self'", 'blob:', ...mediaAllow]
+    : ["'self'", 'blob:', 'http:', 'https:'];
+  const imgSrc = mediaAllow.length
+    ? ["'self'", 'data:', 'blob:', ...mediaAllow]
+    : ["'self'", 'data:', 'blob:', 'http:', 'https:'];
+
   const dirs = {
     'default-src': ["'self'"],
-    'img-src': ["'self'", 'data:', 'blob:'],
-    'media-src': ["'self'", 'blob:'],
+    'img-src': imgSrc,
+    'media-src': mediaSrc,
     // style-src 保留 'unsafe-inline'：AntD 5 CSS-in-JS 运行时注入必需（nonce 迁移见 ledger R-14）
     'style-src': ["'self'", "'unsafe-inline'"],
     'script-src': ["'self'"], // 无 inline → XSS 主防护
