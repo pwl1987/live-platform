@@ -7,7 +7,9 @@ import { reconcile, getReconcileReport } from '../lib/room-manager.js';
 const router = Router();
 
 // POST /api/reconcile：立即触发一次对账（启动期 / 手动纠偏）
-router.post('/', auth, async (_req, res) => {
+// 注意：index.js 以无前缀 router.use(reconcileRouter) 挂载，子路由需自带资源名前缀（参见 rooms.js 的 /rooms）。
+// 路径必须为 /reconcile，否则会注册到 /api/ 根路径，导致前端 api.reconcile 请求的 /api/reconcile 返回 404。
+router.post('/reconcile', auth, async (_req, res) => {
   try {
     const report = await reconcile();
     res.json({ ok: true, report });
@@ -17,7 +19,7 @@ router.post('/', auth, async (_req, res) => {
 });
 
 // GET /api/reconcile：返回最近一次对账报告（UX-S0-02 真实态上屏），无报告则返回 null
-router.get('/', auth, (_req, res) => {
+router.get('/reconcile', auth, (_req, res) => {
   res.json({ ok: true, report: getReconcileReport() || null });
 });
 
