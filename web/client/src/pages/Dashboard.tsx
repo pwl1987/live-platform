@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
-import { Row, Col, Card, Table, Tag, Alert, Skeleton } from 'antd';
+import { Row, Col, Card, Table, Tag, Alert, Skeleton, Popover, Button, Input, Space } from 'antd';
+import { CopyOutlined } from '@ant-design/icons';
 // 按需引入 echarts，仅注册仪表盘用到的图表与组件，减小包体（UX-DR-03）
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -19,6 +20,18 @@ interface StreamItem {
   schema: string;
   totalReaderCount?: number;
   bytesSpeed?: number;
+  online?: boolean | null;
+  schemas?: string[] | null;
+  videoCodec?: string | null;
+  audioCodec?: string | null;
+  fps?: number | null;
+  width?: number | null;
+  height?: number | null;
+  audioSampleRate?: number | null;
+  audioChannels?: number | null;
+  videoBitrate?: number | null;
+  audioBitrate?: number | null;
+  pull?: Record<string, string> | null;
 }
 interface DashboardData {
   host: { cpu: { usage: number; cores: number }; memory: { usage: number; used: number; total: number } };
@@ -39,6 +52,32 @@ export default function Dashboard() {
   const [memHist, setMemHist] = useState<number[]>(Array(40).fill(0));
   const timer = useRef<number>();
   const dark = useUiStore((s) => s.dark);
+
+  const SCHEMA_LABEL: Record<string, string> = { rtmp: 'RTMP', rtsp: 'RTSP', hls: 'HLS', ts: 'TS', flv: 'FLV', fmp4: 'FMP4', webrtc: 'WebRTC', srt: 'SRT' };
+  const PULL_LABEL: Record<string, string> = { rtmp: 'RTMP', rtsp: 'RTSP', srt: 'SRT', 'http-flv': 'HTTP-FLV', 'hls': 'HLS', 'http-ts': 'HTTP-TS', webrtc: 'WebRTC' };
+  const fmtBitrate = (b?: number | null) => (b && b > 0 ? `${(b / 1024).toFixed(0)} Kbps` : '—');
+
+  const pullPopover = (pull?: Record<string, string> | null) => {
+    if (!pull || Object.keys(pull).length === 0) return <span style={{ color: 'var(--lp-text-dim)' }}>—</span>;
+    return (
+      <Popover
+        title="拉流地址（全协议）"
+        content={
+          <div style={{ maxWidth: 480 }}>
+            {Object.entries(pull).map(([p, u]) => (
+              <div key={p} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <Tag style={{ width: 86, textAlign: 'center', marginRight: 0 }}>{PULL_LABEL[p] || p}</Tag>
+                <Input size="small" readOnly value={u} style={{ fontFamily: 'monospace', fontSize: 12 }} />
+                <Button size="small" icon={<CopyOutlined />} onClick={() => navigator.clipboard?.writeText(u)} />
+              </div>
+            ))}
+          </div>
+        }
+      >
+        <Button size="small" type="link" style={{ padding: 0 }}>查看 / 复制</Button>
+      </Popover>
+    );
+  };
 
   const load = async () => {
     try {
@@ -141,10 +180,13 @@ export default function Dashboard() {
                 <div style={{ textAlign: 'center', padding: 32, color: 'var(--lp-text-dim)', fontSize: 13 }}>暂无活跃流</div>
               ) : (
                 <Table size="small" rowKey={(r: StreamItem) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
-                  { title: '流名', dataIndex: 'stream', render: (s: string) => <span style={{ fontWeight: 500 }}>{s}</span> },
-                  { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{s}</Tag> },
+                  { title: '流名', dataIndex: 'stream', render: (s: string, r: StreamItem) => <span style={{ fontWeight: 500 }}>{s}{r.online === false && <Tag color="red" style={{ marginLeft: 6 }}>离线</Tag>}</span> },
+                  { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{SCHEMA_LABEL[s] || s}</Tag> },
+                  { title: '拉流地址', key: 'pull', width: 110, render: (_: any, r: StreamItem) => pullPopover(r.pull) },
+                  { title: '视频编码', key: 'video', width: 180, render: (_: any, r: StreamItem) => r.videoCodec ? `${r.videoCodec}${r.fps ? ` · ${r.fps}fps` : ''}${r.width ? ` · ${r.width}x${r.height}` : ''}` : '—' },
+                  { title: '音频编码', key: 'audio', width: 140, render: (_: any, r: StreamItem) => r.audioCodec ? `${r.audioCodec}${r.audioSampleRate ? ` · ${(r.audioSampleRate / 1000).toFixed(1)}kHz` : ''}` : '—' },
+                  { title: '码率', key: 'bitrate', width: 130, render: (_: any, r: StreamItem) => `${fmtBitrate(r.videoBitrate)}${r.audioBitrate ? ` / 音 ${fmtBitrate(r.audioBitrate)}` : ''}` },
                   { title: '观看', dataIndex: 'totalReaderCount', width: 60, render: (v: number) => <span style={{ color: v > 0 ? 'var(--lp-success)' : 'var(--lp-text-dim)' }}>{v}</span> },
-                  { title: '码率', dataIndex: 'bytesSpeed', width: 80, render: (v: number) => <span style={{ fontSize: 12 }}>{fmtBytes(v)}/s</span> },
                 ]} />
               )}
             </Card>
