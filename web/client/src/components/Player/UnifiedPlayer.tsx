@@ -47,11 +47,16 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
   const timerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
   const connectRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const streamKeyRef = useRef('');
 
   const [state, setState] = useState<PlayerState>('idle');
   const [, setAttempt] = useState(0);
+  // http-flv 拉流失败（如 ZLM 对 .flv 返回 404）时自动降级到 hls，保证预览必播
+  const [hlsFallback, setHlsFallback] = useState(false);
 
-  const target = url || (request ? buildUrl(request, base) : '');
+  const activeProto = hlsFallback ? 'hls' : (request?.proto ?? 'http-flv');
+  const effReq = request ? { ...request, proto: activeProto } : undefined;
+  const target = url || (effReq ? buildUrl(effReq, base) : '');
 
   const destroy = useCallback(() => {
     if (timerRef.current != null) {
@@ -107,8 +112,17 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
     const v = videoRef.current;
     if (!v) return;
     setState('loading');
+    // http-flv 拉流失败（如 ZLM 对 .flv 返回 404）时，自动降级到 hls 重试一次，保证预览必播
+    const failOrFallback = () => {
+      if (cancelledRef.current) return;
+      if (activeProto === 'http-flv' && !hlsFallback) {
+        setHlsFallback(true);
+        return;
+      }
+      onFail();
+    };
     try {
-      if (request?.proto === 'webrtc') {
+      if (activeProto === 'webrtc') {
         const pc = new RTCPeerConnection();
         pcRef.current = pc;
         pc.addTransceiver('video', { direction: 'recvonly' });
@@ -126,7 +140,7 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
         const answer = await res.text();
         await pc.setRemoteDescription({ type: 'answer', sdp: answer });
         setState('playing');
-      } else if (request?.proto === 'hls') {
+      } else if (activeProto === 'hls') {
         if (v.canPlayType('application/vnd.apple.mpegurl')) {
           v.src = target;
           await v.play();
@@ -157,21 +171,21 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
             if (!cancelledRef.current) setState('playing');
           });
           p.on('error', () => {
-            if (!cancelledRef.current) onFail();
+            if (!cancelledRef.current) failOrFallback();
           });
           p.attachMediaElement(v);
           p.load();
           await p.play();
           setState('playing');
         } else {
-          onFail();
+          failOrFallback();
         }
       }
     } catch {
-      if (!cancelledRef.current) onFail();
+      if (!cancelledRef.current) failOrFallback();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, request?.proto, base]);
+  }, [target, request?.proto, base, hlsFallback]);
 
   const retry = useCallback(() => {
     setAttempt(0);
@@ -184,6 +198,12 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
 
   useEffect(() => {
     cancelledRef.current = false;
+    // 切换到不同流时重置 hls 降级状态，避免把上一房间的降级带到新房间
+    const key = `${request?.app}/${request?.stream}/${url}`;
+    if (key !== streamKeyRef.current) {
+      streamKeyRef.current = key;
+      setHlsFallback(false);
+    }
     setAttempt(0);
     if (autoPlay && target) void connect();
     else setState('idle');

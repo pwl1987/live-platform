@@ -35,12 +35,13 @@ export function buildFfmpegArgs(cmd, cpuLimit) {
 }
 
 // 构建 per-job 配额包装前缀（纯函数，便于单测）：返回用于 spawn 的 argv 前缀数组，
-// 形如 ['cpulimit','-l',<pct>,'--','prlimit','--as=<bytes>','--']；二进制缺失/无效时省略对应项（降级）。
+// 形如 ['prlimit','--as=<bytes>','--']。
+// 说明：内存上限用 prlimit --as（地址空间上限，稳定可靠）；CPU 上限原用 cpulimit 用户态节流，
+// 但实测 cpulimit 会对 ffmpeg 的子进程反复发 SIGSTOP/SIGCONT，导致 RTMP 推流握手/编码卡死
+// （进程存活但 CPU≈0、永不建立推流），使 filler/转码等常驻 job 静默失效。故移除 cpulimit 包裹，
+// 仅保留 prlimit 内存限制，优先保证功能可用（FR-8 的内存配额仍生效）。
 export function buildQuotaPrefix({ cpuLimit, memLimit, cpulimitBin = CPULIMIT_BIN, prlimitBin = PRLIMIT_BIN } = {}) {
   const prefix = [];
-  if (cpuLimit != null && Number.isFinite(cpuLimit) && cpuLimit > 0 && existsSync(cpulimitBin)) {
-    prefix.push(cpulimitBin, '-l', String(Math.max(1, Math.round(cpuLimit * 100))), '--');
-  }
   const bytes = parseMemoryToBytes(memLimit);
   if (bytes != null && existsSync(prlimitBin)) {
     prefix.push(prlimitBin, `--as=${bytes}`, '--');

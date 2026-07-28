@@ -146,6 +146,28 @@ export async function refreshFiller(id) {
   return store.get(id);
 }
 
+// 切换台：外部真实信号推流接管房间流名时，停止占位垫片并让位（fix: 垫片不应抢占外部真信号）。
+// ready(占位垫片) 或 live+fillerActive(兜底占位) 被外部推流接管 → 停垫片、房间转 live。
+// 必须清零 fillerActive，否则 reconcile / 断源兜底会重新抢占流名导致反复拉锯。
+// 关键：必须先在 ZLM 侧强制断开 filler 的 RTMP 发布会话释放流名，否则外部推流会因
+// "Already publishing" 被 ZLM 拒绝（hook 仅放行不够，流名仍被占）。
+export async function externalTakeover(id) {
+  const room = store.get(id);
+  if (!room) return;
+  // 先停 filler job，避免其重连抢回流名
+  if (room.fillerContainer || room.fillerActive) {
+    await stopFiller(room).catch(() => {});
+  }
+  // 强制断开 ZLM 上该流的现有 RTMP 发布者（filler 占着流名会导致外部推流被拒）
+  await zlm.closeStreams({ schema: 'rtmp', app: room.app || 'live', stream: room.stream }).catch(() => {});
+  store.update(id, {
+    status: 'live',
+    fillerContainer: null,
+    fillerActive: false,
+    liveStartedAt: new Date().toISOString(),
+  });
+}
+
 // ============ 切播内建状态机（FR-10 / AD-13）============
 // 取代旧 switcher-manager：切播状态单一归属 room.switcher，room-manager 是唯一可变更者。
 const SWITCH_TARGETS = { MAIN: 0, BACKUP: 1, SLATE: 2 };
@@ -970,6 +992,9 @@ export const rooms = {
 
   // 动态设置/更新 filler 后维护 filler job 生命周期（fix: ready 房间事后设 filler 需立即派发）
   refreshFiller: (id) => refreshFiller(id),
+
+  // 切换台：外部真实信号推流接管房间流名，垫片让位（fix: filler 不应抢占外部真信号）
+  externalTakeover: (id) => externalTakeover(id),
 
   // 停止某功能（手动控制用）
   stopFeature: async (id, feature) => {

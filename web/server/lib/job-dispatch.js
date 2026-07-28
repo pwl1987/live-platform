@@ -18,6 +18,7 @@ export function __setDeps(deps = {}) {
 
 export function __resetDeps() {
   activeJobs.clear();
+  inflight.clear();
   _submitJob = submitJob;
   _cancelJob = cancelJob;
   _queryJob = queryJob;
@@ -38,6 +39,9 @@ function envArrayToObj(arr) {
 
 // web 侧活跃 job 注册表（替代 docker listManagedContainers，供 settings/health 使用，FR-4.4）
 const activeJobs = new Map();
+// 派发在途表：同一 name 的并发派发只产生一个 ffmpeg 进程（去重），避免 restoreRooms/reconcile
+// 在同一 tick 并发调用 startFiller 时各自 submit 导致双推流抢流名（fix: 双 filler 僵尸）。
+const inflight = new Map();
 export function listActiveJobs() {
   return [...activeJobs.entries()].map(([id, v]) => ({ id, ...v }));
 }
@@ -50,38 +54,45 @@ export function listActiveJobs() {
 //   - env: docker 风格数组（['K=v']），统一注入 LP_JOB_TYPE
 //   - cpuLimit/memLimit: per-job 资源配额
 // @returns {Promise<{id, status?, ...}>}
-export let dispatchJob = async ({ type, name, cmd, env = [], timeoutMs, cpuLimit, memLimit } = {}) => {
+export let dispatchJob = ({ type, name, cmd, env = [], timeoutMs, cpuLimit, memLimit } = {}) => {
   const jobId = name;
+  // 去重：同名 job 正在派发在途，直接复用已有 promise（并发派发只产生一个 ffmpeg 进程）
+  if (inflight.has(jobId)) return inflight.get(jobId);
   const cpu = cpuLimit ?? Number(process.env.FFMPEG_CPU_LIMIT || 1);
   const mem = memLimit ?? (process.env.FFMPEG_MEM_LIMIT || '512m');
   const envObj = envArrayToObj(env);
   envObj.LP_JOB_TYPE = type || 'unknown';
-  let res;
-  try {
-    res = await _submitJob({ id: jobId, type, cmd, env: envObj, timeoutMs, cpuLimit: cpu, memLimit: mem });
-  } catch (e) {
-    // R3：派发失败僵尸态防御——确保不残留 active 态（activeJobs 不写入），
-    //   并抛带 jobId/type 的 typed 错误，供调用方区分「dispatch 失败」与「功能逻辑失败」。
-    activeJobs.delete(jobId);
-    const err = new Error(`派发 ffmpeg job 失败 [${type || 'unknown'}/${jobId}]: ${e.message}`);
-    err.code = 'DISPATCH_FAILED';
-    err.jobId = jobId;
-    err.jobType = type;
-    throw err;
-  }
-  activeJobs.set(jobId, { type, status: res.status || 'running', name: jobId });
-  return {
-    id: jobId,
-    containerId: res.id ?? jobId,
-    containerName: jobId,
-    status: res.status,
-    events: res.events,
-    exitCode: res.exitCode,
-    signal: res.signal,
-    stdout: res.stdout,
-    stderr: res.stderr,
-    error: res.error,
-  };
+  const promise = (async () => {
+    let res;
+    try {
+      res = await _submitJob({ id: jobId, type, cmd, env: envObj, timeoutMs, cpuLimit: cpu, memLimit: mem });
+    } catch (e) {
+      // R3：派发失败僵尸态防御——确保不残留 active 态（activeJobs 不写入），
+      //   并抛带 jobId/type 的 typed 错误，供调用方区分「dispatch 失败」与「功能逻辑失败」。
+      const err = new Error(`派发 ffmpeg job 失败 [${type || 'unknown'}/${jobId}]: ${e.message}`);
+      err.code = 'DISPATCH_FAILED';
+      err.jobId = jobId;
+      err.jobType = type;
+      throw err;
+    } finally {
+      inflight.delete(jobId);
+    }
+    activeJobs.set(jobId, { type, status: res.status || 'running', name: jobId });
+    return {
+      id: jobId,
+      containerId: res.id ?? jobId,
+      containerName: jobId,
+      status: res.status,
+      events: res.events,
+      exitCode: res.exitCode,
+      signal: res.signal,
+      stdout: res.stdout,
+      stderr: res.stderr,
+      error: res.error,
+    };
+  })();
+  inflight.set(jobId, promise);
+  return promise;
 };
 
 // 查询某 job 状态（替代 manager 旧 inspectContainer）；返回状态字符串（与 playlist/insert/transcode 约定一致）
