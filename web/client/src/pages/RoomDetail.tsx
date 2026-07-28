@@ -159,7 +159,7 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
   const removeEditingField = useRoomStore((s) => s.removeEditingField);
   const playBase = resolvePlayBase({ playBaseUrl, zlmHttpPort });
   const rtmpPush = resolvePushUrl({ app: 'live', stream: room.stream });
-  const flv = `${playBase}/live/${room.stream}.flv`;
+  const flv = `${playBase}/live/${room.stream}.live.flv`;
   const [schedOpen, setSchedOpen] = useState(false);
   useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
   const [schedForm] = Form.useForm();

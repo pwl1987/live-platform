@@ -29,7 +29,7 @@ const BACKOFF_CAP = 15000;
 function buildUrl(req: PlayRequest, base: string): string {
   const b = (req.baseUrl || base || '').replace(/\/+$/, '');
   const token = req.token ? `?token=${encodeURIComponent(req.token)}` : '';
-  if (req.proto === 'http-flv') return `${b}/${req.app}/${req.stream}.flv${token}`;
+  if (req.proto === 'http-flv') return `${b}/${req.app}/${req.stream}.live.flv${token}`;
   if (req.proto === 'hls') return `${b}/${req.app}/${req.stream}/hls.m3u8${token}`;
   // webrtc：POST offer 到 ZLM webrtc 接口
   return `${b}/index/api/webrtc?app=${req.app}&stream=${req.stream}&type=play`;

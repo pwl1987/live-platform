@@ -31,7 +31,7 @@ export function generateUrls(app, stream, params = {}, cdn = getTuning().cdn) {
     return {
       rtmp: `rtmp://${ip}:${rtmpPort}/${app}/${stream}${query}`,
       rtsp: `rtsp://${ip}:${rtspPort}/${app}/${stream}${query}`,
-      'http-flv': `http://${ip}:${httpPort}/${app}/${stream}.flv${query}`,
+      'http-flv': `http://${ip}:${httpPort}/${app}/${stream}.live.flv${query}`,
       hls: `http://${ip}:${httpPort}/${app}/${stream}/hls.m3u8${query}`,
       'http-ts': `http://${ip}:${httpPort}/${app}/${stream}.ts${query}`,
       webrtc: `http://${ip}:${webrtcPort}/index/api/webrtc.app=live&stream=${stream}&type=play`,
@@ -98,7 +98,7 @@ export function buildCdnUrls(app, stream, params = {}, cdn = getTuning().cdn) {
 
   const playFor = (host) => ({
     hls: `${proto}://${host}/${app}/${stream}/hls.m3u8${q}`,
-    'http-flv': `${proto}://${host}/${app}/${stream}.flv${q}`,
+    'http-flv': `${proto}://${host}/${app}/${stream}.live.flv${q}`,
     'http-ts': `${proto}://${host}/${app}/${stream}.ts${q}`,
   });
 
