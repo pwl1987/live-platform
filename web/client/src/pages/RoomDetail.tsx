@@ -7,6 +7,7 @@ import { ArrowLeftOutlined, CheckCircleOutlined, PlayCircleOutlined, StopOutline
 import api from '../api';
 import { TimePickerSS, MediaPicker, CronTimePicker, RECORD_MODES, TRANSCODE_PRESETS } from '../components/Pickers';
 import UnifiedPlayer from '../components/Player/UnifiedPlayer';
+import StreamAddress from '../components/StreamAddress';
 import { useConfigStore, resolvePlayBase } from '../stores/configStore';
 import { useRoomStore } from '../stores/roomStore';
 import ReconcilePanel from '../components/ReconcilePanel';
@@ -132,7 +133,7 @@ export default function RoomDetail() {
         showIcon message={sm.desc} style={{ marginBottom: 12, borderRadius: 8 }} />
 
       <Tabs activeKey={activeTab} onChange={(key) => setSearchParams({ tab: key }, { replace: true })} items={[
-        { key: 'overview', label: '概览', children: <OverviewTab room={room} onAct={act} onSave={saveFeature} /> },
+        { key: 'overview', label: '概览', children: <OverviewTab room={room} onAct={act} onSave={saveFeature} reload={load} /> },
         { key: 'source', label: '内容源', children: <SourceTab room={room} onSave={saveFeature} /> },
         { key: 'filler', label: '垫片', children: <FillerTab room={room} media={media} onSave={saveFeature} /> },
         { key: 'insert', label: '插播', children: <InsertTab room={room} media={media} onSave={saveFeature} /> },
@@ -151,15 +152,25 @@ export default function RoomDetail() {
 }
 
 // ============ 概览：状态按钮 + 播放器 + 定时 ============
-function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: string) => void; onSave: (f: string, c: object) => void }) {
+function OverviewTab({ room, onAct, onSave, token, reload }: { room: RoomView; onAct: (fn: string) => void; onSave: (f: string, c: object) => void; token?: string; reload?: () => void }) {
+  const { message } = App.useApp();
+  const [previewUrl, setPreviewUrl] = useState<string | undefined>();
+  // 房间首页一键开关各功能（FR：所有功能首页可点击开启/关闭）
+  const onToggleFeature = async (key: string, checked: boolean) => {
+    try {
+      await api.rooms.toggleFeature(room.id, key, checked);
+      reload?.();
+      message.success(checked ? `已开启 ${key}` : `已关闭 ${key}`);
+    } catch (e: any) {
+      message.error(e?.response?.data?.error || e?.message || '操作失败');
+    }
+  };
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
   const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const addEditingField = useRoomStore((s) => s.addEditingField);
   const removeEditingField = useRoomStore((s) => s.removeEditingField);
   const playBase = resolvePlayBase({ playBaseUrl, zlmHttpPort });
-  const rtmpPush = resolvePushUrl({ app: 'live', stream: room.stream });
-  const flv = `${playBase}/live/${room.stream}.live.flv`;
   const [schedOpen, setSchedOpen] = useState(false);
   useEffect(() => { if (schedOpen) addEditingField('schedule'); else removeEditingField('schedule'); }, [schedOpen, addEditingField, removeEditingField]);
   const [schedForm] = Form.useForm();
@@ -314,12 +325,17 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
                 {features.map((f) => (
                   <Col key={f.key} span={8}>
                     <div style={{
+                      position: 'relative',
                       padding: '8px 6px', borderRadius: 8, textAlign: 'center',
                       background: f.active ? 'var(--lp-success-bg)' : 'var(--lp-bg-soft)',
                       border: `1px solid ${f.active ? 'var(--lp-success-border)' : 'var(--lp-card-border)'}`,
                     }}>
+                      <Switch size="small" checked={!!f.active} onChange={(c) => onToggleFeature(f.key, c)}
+                        style={{ position: 'absolute', top: 6, right: 6 }} />
                       <div style={{ fontSize: 18, color: f.active ? 'var(--lp-success)' : 'var(--lp-text-secondary)' }}>{f.icon}</div>
                       <div style={{ fontSize: 11, color: f.active ? 'var(--lp-success)' : 'var(--lp-text-secondary)', marginTop: 2 }}>{f.label}</div>
+                      <Button type="link" size="small" style={{ fontSize: 11, padding: '0 4px', height: 18 }}
+                        onClick={() => setPreviewUrl(`${playBase}/live/${room.stream}.live.flv`)}>预览</Button>
                     </div>
                   </Col>
                 ))}
@@ -331,10 +347,10 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
         {/* 右：实时预览 */}
         <Col xs={24} lg={14}>
           <Card title="实时画面预览" className="lp-content-card" styles={{ body: { padding: 0 } }}
-            extra={room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{localSm.label}</Tag>}>
+            extra={<><Space size={4}>{previewUrl && <Button size="small" onClick={() => setPreviewUrl(undefined)}>默认预览</Button>}{room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{localSm.label}</Tag>}</Space></>}>
             <div style={{ borderRadius: '0 0 10px 10px', overflow: 'hidden', minHeight: 240, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {hasPlayable ? (
-                <UnifiedPlayer request={{ app: 'live', stream: room.stream ?? '', proto: 'http-flv' }} />
+                <UnifiedPlayer url={previewUrl} request={previewUrl ? undefined : { app: 'live', stream: room.stream ?? '', proto: 'http-flv' }} />
               ) : (
                 <div style={{ color: '#9aa0a6', fontSize: 13, textAlign: 'center', padding: 24, lineHeight: 1.9 }}>
                   {room.status === 'ended'
@@ -349,13 +365,9 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
         </Col>
       </Row>
 
-      {/* 推拉流地址 */}
+      {/* 推拉流地址：推流与拉流分开展示，支持复制/预览/检测 */}
       <Card title={<Space size={4}><ApiOutlined />推拉流地址</Space>} className="lp-content-card" size="small" style={{ marginBottom: 16 }}>
-        <Descriptions column={1} size="small">
-          <Descriptions.Item label="RTMP 推流"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{rtmpPush}</code></Descriptions.Item>
-          <Descriptions.Item label="HTTP-FLV"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{flv}</code></Descriptions.Item>
-          <Descriptions.Item label="HLS"><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{`${playBase}/live/${room.stream}/hls.m3u8`}</code></Descriptions.Item>
-        </Descriptions>
+        <StreamAddress app={room.app || 'live'} stream={room.stream || ''} token={token} onPreview={(u) => setPreviewUrl(u)} />
       </Card>
 
       <Modal title="定时播出设置" open={schedOpen} onOk={async () => { await onSave('schedule', await schedForm.validateFields()); setSchedOpen(false); }} onCancel={() => setSchedOpen(false)}>
@@ -446,6 +458,21 @@ function QualityReportView({ report, history }: { report: QualityReport; history
 const FAILOVER_LABELS: Record<string, string> = { auto: 'auto 软切+原生', native: 'native 原生', soft: 'soft 软切' };
 const failoverLabel = (s?: string) => FAILOVER_LABELS[s || 'auto'] || 'auto 软切+原生';
 
+// 功能页内嵌实时预览（FR：垫片/插播/编排/角标/切播 预览播放）——预览房间当前在播输出
+function RoomPreview({ stream }: { stream?: string }) {
+  const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
+  const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
+  const base = resolvePlayBase({ playBaseUrl, zlmHttpPort });
+  if (!stream) return null;
+  return (
+    <Card size="small" title="实时预览" className="lp-content-card" style={{ marginBottom: 16 }} styles={{ body: { padding: 0 } }}>
+      <div style={{ background: '#000', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <UnifiedPlayer url={`${base}/live/${stream}.live.flv`} request={{ app: 'live', stream: stream ?? '', proto: 'http-flv' }} />
+      </div>
+    </Card>
+  );
+}
+
 // ============ 内容源（双模式 + 检测 + 复制）============
 function SourceTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: object) => void }) {
   const { message } = App.useApp();
@@ -457,6 +484,9 @@ function SourceTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: ob
   const [form] = Form.useForm();
   const [checkMap, setCheckMap] = useState<Record<number, CheckResult>>({});
   const [checkingIdx, setCheckingIdx] = useState<number | null>(null);
+  // 推流模式检测：检查 ZLM 是否正在接收本房间推流
+  const [pushChecking, setPushChecking] = useState(false);
+  const [pushResult, setPushResult] = useState<{ online?: boolean; videoCodec?: string; fps?: number; message?: string; error?: string } | null>(null);
   const src = room.source;
   // 多源 failover（FR-15 / 5-1）前端化：从 room.source 派生初始表单值（兼容旧单 url 数据）
   const initialSrc: Partial<RoomSource> & { urls: string[]; failover: { enabled: boolean; strategy: string; autoRevert: boolean } } = {
@@ -486,7 +516,17 @@ function SourceTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: ob
           <Descriptions column={1} size="small" bordered>
             <Descriptions.Item label="模式">{src.mode === 'push' ? '推流模式（外部推入）' : '拉流模式（主动拉取）'}</Descriptions.Item>
             {src.mode === 'push' && <Descriptions.Item label="推流地址">
-              <Space><code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{pushUrl}</code><Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copy(pushUrl)}>复制</Button></Space>
+              <Space>
+                <code style={{ background: 'var(--lp-bg-soft)', padding: '2px 8px', borderRadius: 4 }}>{pushUrl}</code>
+                <Button size="small" type="link" icon={<CopyOutlined />} onClick={() => copy(pushUrl)}>复制</Button>
+                <Button size="small" type="primary" ghost icon={<ApiOutlined />} loading={pushChecking} onClick={async () => {
+                  setPushChecking(true);
+                  try { const r = await api.rooms.checkPush(room.id); setPushResult(r.data); }
+                  catch (e: any) { setPushResult({ online: false, error: e?.response?.data?.error || e?.message }); }
+                  finally { setPushChecking(false); }
+                }}>检测推流</Button>
+                {pushResult && <Tag color={pushResult.online ? 'green' : 'red'}>{pushResult.online ? `在线${pushResult.videoCodec ? ` (${pushResult.videoCodec}${pushResult.fps ? ` ${pushResult.fps}fps` : ''})` : ''}` : (pushResult.message || pushResult.error || '未检测到推流')}</Tag>}
+              </Space>
             </Descriptions.Item>}
             {src.mode === 'pull' && (
               <Descriptions.Item label="拉流地址">
@@ -618,6 +658,7 @@ function FillerTab({ room, media, onSave }: { room: RoomView; media: MediaData; 
   const fl = room.filler;
   return (
     <Card title="垫片（预直播预告画面）" className="lp-content-card" extra={fl && <Tag color="blue">{fl.type}</Tag>}>
+      <RoomPreview stream={room.stream} />
       {!editing && fl ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -652,6 +693,7 @@ function InsertTab({ room, media, onSave }: { room: RoomView; media: MediaData; 
   const modeLabel: Record<string, string> = { manual: '手动触发', auto: '随直播自动', schedule: '定时插播' };
   return (
     <Card title={<Space size={4}><ApiOutlined />插播（广告/短片插入）</Space>} className="lp-content-card" extra={ins && <Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag>}>
+      <RoomPreview stream={room.stream} />
       {!editing && ins ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -695,6 +737,7 @@ function OverlayTab({ room, overlayList, onSave }: { room: RoomView; overlayList
   };
   return (
     <div>
+      <RoomPreview stream={room.stream} />
       <Alert message="在「系统设置→角标库」创建角标模板，这里选用启用。支持台标Logo、滚动字幕、文字条、提示标四种。" type="info" style={{ marginBottom: 16 }} />
       <Card title="已启用角标" size="small" style={{ marginBottom: 16 }}>
         {enabled.length === 0 ? <Empty description="未启用角标" /> : enabled.map((e: RoomOverlay) => <Tag key={e.id} color="blue">{e.name}</Tag>)}
@@ -744,6 +787,7 @@ function EpgTab({ roomId }: { roomId: string }) {
           options={[{ value: 'none', label: '不循环' }, { value: 'daily', label: '按天循环' }, { value: 'weekly', label: '按周循环' }, { value: 'monthly', label: '按月循环' }]} />
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingProgram(null); setModalOpen(true); }}>添加节目</Button>
       </Space>}>
+      <RoomPreview stream={roomId} />
       {programs.length === 0 ? (
         <Empty description="暂无节目编排">
           <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditingProgram(null); setModalOpen(true); }}>添加第一个节目</Button>
@@ -1091,6 +1135,7 @@ function SwitcherTab({ roomId, stream, switcher }: { roomId: string; stream?: st
 
   return (
     <Card title="紧急切播控制台" className="lp-content-card" extra={switcher && <Tag color="processing">输出 {stream}_pgm</Tag>}>
+      <RoomPreview stream={stream} />
       {!switcher ? (
         <>
           <Alert type="info" message="常驻 ffmpeg 同时接收主路/备路/垫片，一键切换。主路断开自动切备路/垫片。" style={{ marginBottom: 16 }} />

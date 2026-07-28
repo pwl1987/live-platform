@@ -6,8 +6,8 @@ import { dispatchJob, cancelJobDispatch, adoptJob, queryJobStatus, listActiveJob
 import { checkFfmpegService } from './ffmpeg-client.js';
 import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
-import { stopDelay } from './delay-manager.js';
-import { stopAudioNormalize, stopAudioMonitor } from './audio-manager.js';
+import { stopDelay, startDelay } from './delay-manager.js';
+import { stopAudioNormalize, stopAudioMonitor, startAudioNormalize } from './audio-manager.js';
 import { safeProbeStream, escapeFilterText, validateRoomStreamName } from './ffmpeg-safe.js';
 import { detectContentAnomaly } from './content-probe.js';
 import { assertCronSource, assertCronConfig } from './cron-utils.js';
@@ -1004,6 +1004,62 @@ export const rooms = {
     else if (feature === 'forwards') await stopForwards(room), store.update(id, { forwardKeys: [] });
     else if (feature === 'transcode') await _cancelJobDispatch(`tc-${id}`).catch(() => { }), store.update(id, { transcode: { ...room.transcode, active: false } });
     else if (feature === 'record') await _zlm.stopRecord({ app: 'live', stream: room.stream }).catch(() => { });
+    return store.get(id);
+  },
+
+  // 统一开关：房间首页一键开启/关闭各功能（FR：所有功能首页可点击开关）
+  // runtime 型功能做真实 start/stop；配置型(insert/epg/overlays)置 enabled 标记，由各自既有流程生效。
+  toggleFeature: async (id, feature, enabled) => {
+    const room = store.get(id);
+    if (!room) throw new Error('房间不存在');
+    if (enabled) {
+      switch (feature) {
+        case 'filler':
+          if (room.filler && !room.fillerActive) { const e = await startFiller(room); store.update(id, e); }
+          break;
+        case 'source':
+          if (room.source?.mode === 'pull') { const e = await startSource(room); store.update(id, { source: { ...room.source, ...e } }); }
+          break;
+        case 'forwards':
+          if (room.forwards?.length) { const e = await startForwards(room); store.update(id, { forwardKeys: e.forwardKeys || [] }); }
+          break;
+        case 'transcode':
+          if (room.transcode) { const e = await startTranscode(room); store.update(id, { transcode: { ...room.transcode, active: true, ...e } }); }
+          break;
+        case 'record':
+          if (room.record?.mode === 'live') { await _zlm.startRecord({ app: room.app || 'live', stream: room.stream }).catch(() => { }); store.update(id, { record: { ...room.record, active: true } }); }
+          break;
+        case 'delay':
+          { const e = await startDelay(room.stream, room.delay?.delaySec || 30); store.update(id, { delay: { active: true, ...e } }); }
+          break;
+        case 'audio':
+          { const e = await startAudioNormalize(room.stream, room.audio?.config || { mode: 'loudnorm' }); store.update(id, { audio: { active: true, ...e, config: room.audio?.config } }); }
+          break;
+        case 'switcher':
+          if (room.switcher) await startSwitcher(room, room.switcher);
+          else throw new Error('切播未配置，请先在「紧急切播」页设置主/备路');
+          break;
+        case 'insert': store.update(id, { insert: { ...room.insert, enabled: true } }); break;
+        case 'epg': store.update(id, { epg: { ...room.epg, enabled: true } }); break;
+        case 'overlays': store.update(id, { overlays: (room.overlays || []).map((o) => ({ ...o, enabled: true })) }); break;
+        default: break;
+      }
+    } else {
+      switch (feature) {
+        case 'filler': await stopFiller(room); store.update(id, { fillerActive: false, fillerContainer: null }); break;
+        case 'source': await stopSource(room); store.update(id, { source: { ...room.source, active: false, proxyKey: null } }); break;
+        case 'forwards': await stopForwards(room); store.update(id, { forwardKeys: [] }); break;
+        case 'transcode': await _cancelJobDispatch(`tc-${id}`).catch(() => { }); store.update(id, { transcode: { ...room.transcode, active: false } }); break;
+        case 'record': await _zlm.stopRecord({ app: room.app || 'live', stream: room.stream }).catch(() => { }); store.update(id, { record: { ...room.record, active: false } }); break;
+        case 'delay': await stopDelay(room.stream); store.update(id, { delay: null }); break;
+        case 'audio': await stopAudioNormalize(room.stream); store.update(id, { audio: null }); break;
+        case 'switcher': await stopSwitcher(id); break;
+        case 'insert': store.update(id, { insert: { ...room.insert, enabled: false } }); break;
+        case 'epg': store.update(id, { epg: { ...room.epg, enabled: false } }); break;
+        case 'overlays': store.update(id, { overlays: (room.overlays || []).map((o) => ({ ...o, enabled: false })) }); break;
+        default: break;
+      }
+    }
     return store.get(id);
   },
 

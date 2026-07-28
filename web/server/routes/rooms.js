@@ -53,6 +53,19 @@ router.post('/rooms/:id/source/check', async (req, res) => {
   }
 });
 
+// 统一开关：房间首页一键开启/关闭某功能（runtime 型做真实 start/stop，配置型置 enabled 标记）
+router.post('/rooms/:id/features/:feature', async (req, res) => {
+  const valid = ['filler', 'source', 'forwards', 'transcode', 'record', 'delay', 'audio', 'switcher', 'insert', 'epg', 'overlays'];
+  if (!valid.includes(req.params.feature)) return res.status(400).json({ error: '无效功能' });
+  const enabled = req.body && req.body.enabled !== false;
+  try {
+    const updated = await rooms.toggleFeature(req.params.id, req.params.feature, enabled);
+    res.json(updated);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
 // 一键信号质检（Story 5-1 / FR-F-11）：在 ffmpeg 容器内跑 ffprobe 并生成结构化报告
 router.get('/rooms/:id/quality', (req, res) => {
   const r = rooms.get(req.params.id);

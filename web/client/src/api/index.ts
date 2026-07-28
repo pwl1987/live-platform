@@ -53,6 +53,8 @@ export const api = {
     clear: (before?: string) => http.post('/audit/clear', { before }),
   },
   urls: (a: string, s: string, t?: string) => http.get('/urls', { params: { app: a, stream: s, token: t } }),
+  // 单流详情 + 拉流协议连通性检测（预览里 RTMP/RTSP/SRT 用其确认可用性）
+  streamDetail: (app: string, stream: string) => http.get(`/streams/${app}/${stream}`),
   media: {
     list: (t = 'all') => http.get('/media', { params: { type: t } }),
     upload: (file: File, type?: string, onProgress?: (p: number) => void) => {
@@ -71,7 +73,7 @@ export const api = {
     reset: (id: string) => http.post(`/rooms/${id}/reset`),
     checkSource: (url: string) => http.post('/source/check', { url }),
     checkPush: (id: string) => http.post(`/rooms/${id}/source/check`),
-    streamDetail: (app: string, stream: string) => http.get(`/streams/${app}/${stream}`),
+    toggleFeature: (id: string, feature: string, enabled: boolean) => http.post(`/rooms/${id}/features/${feature}`, { enabled }),
     quality: {
       get: (id: string) => http.get(`/rooms/${id}/quality`),
       run: (id: string) => http.post(`/rooms/${id}/quality/run`),
