@@ -90,7 +90,11 @@ const cspHeader = getCspHeaderName();
 const hstsString = getHstsString();
 app.use((req, res, next) => {
   res.setHeader(cspHeader, cspString);
-  if (req.secure) res.setHeader('Strict-Transport-Security', hstsString);
+  if (req.secure) {
+    res.setHeader('Strict-Transport-Security', hstsString);
+    // COOP 仅在 HTTPS 可信源下发，避免 HTTP/IP 访问时浏览器忽略并警告 cross-origin-opener-policy
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  }
   next();
 });
 

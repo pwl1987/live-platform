@@ -76,7 +76,9 @@ export function buildHelmetOptions() {
       battery: [],
     },
     crossOriginResourcePolicy: { policy: 'same-origin' },
-    crossOriginOpenerPolicy: { policy: 'same-origin' }, // 跨域隔离：阻断 window.opener 侧信道
+    // 显式关闭 helmet 默认开启的 COOP：HTTP/不可信源（如 http://IP:port）下浏览器会忽略并警告。
+    // 改由 index.js 仅在 HTTPS（req.secure）时按响应中间件下发，与 HSTS 策略一致。
+    crossOriginOpenerPolicy: false,
     // COEP require-corp 默认关闭：会拦截无 CORP 头的跨域 ZLM 媒体/图片，破坏播放（见 ledger R-15）
     crossOriginEmbedderPolicy: process.env.COEP_ENABLE === 'true' ? { policy: 'require-corp' } : false,
   };

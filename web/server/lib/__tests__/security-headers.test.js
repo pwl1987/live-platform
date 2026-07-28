@@ -80,11 +80,11 @@ test('getCspFingerprint: 12 位 hex', () => {
   assert.match(getCspFingerprint(), /^[0-9a-f]{12}$/);
 });
 
-test('buildHelmetOptions: 关闭内置 CSP，frameguard=deny，含 COOP/COEP 开关', () => {
+test('buildHelmetOptions: 关闭内置 CSP，frameguard=deny，COEP 开关（COOP 改由 index.js 仅 HTTPS 下发）', () => {
   const o = buildHelmetOptions();
   assert.equal(o.contentSecurityPolicy, false);
   assert.equal(o.frameguard.action, 'deny');
-  assert.equal(o.crossOriginOpenerPolicy.policy, 'same-origin');
+  assert.equal(o.crossOriginOpenerPolicy, false); // 显式关闭 helmet 默认 COOP，改由 index.js 仅 HTTPS 下发
   assert.equal(o.crossOriginEmbedderPolicy, false);
   assert.deepEqual(o.permissionsPolicy.usb, []);
   assert.deepEqual(o.permissionsPolicy.payment, []);

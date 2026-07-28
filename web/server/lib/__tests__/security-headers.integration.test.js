@@ -39,7 +39,8 @@ test('helmet + 手动 CSP：响应含收紧 CSP 与隔离/防护头，且 script
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('cross-origin-resource-policy'), 'same-origin');
-    assert.equal(res.headers.get('cross-origin-opener-policy'), 'same-origin');
+    // COOP 仅在 HTTPS（req.secure）下发；本集成测试请求非 secure，故不应出现
+    assert.equal(res.headers.get('cross-origin-opener-policy'), null);
     // 非 HTTPS 请求不应下发 HSTS
     assert.equal(res.headers.get('strict-transport-security'), null);
   } finally {

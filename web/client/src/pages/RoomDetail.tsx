@@ -207,6 +207,10 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 仅挂载时按需触发一次质量巡检，qualitySP/runQuality 身份稳定
   const localSm = STATUS_META[room.status] || STATUS_META.pending;
+  // 是否已有可播放的流：live 必有流（源推流或 fillerActive 兜底）；
+  // ready 仅当配置了垫片（filler）时才有常驻预告流。其余（pending/ended/ready 但无 filler）ZLM 上无流，
+  // 不应盲目拉流，否则 http-flv 请求 404 刷屏（见 docs/报错.md）。
+  const hasPlayable = room.status === 'live' || (room.status === 'ready' && !!room.filler);
   const liveDuration = room.liveStartedAt ? Math.floor((Date.now() - new Date(room.liveStartedAt).getTime()) / 1000) : 0;
 
   // 功能状态网格
@@ -328,8 +332,18 @@ function OverviewTab({ room, onAct, onSave }: { room: RoomView; onAct: (fn: stri
         <Col xs={24} lg={14}>
           <Card title="实时画面预览" className="lp-content-card" styles={{ body: { padding: 0 } }}
             extra={room.status === 'live' ? <Tag color="red">● LIVE</Tag> : <Tag>{localSm.label}</Tag>}>
-            <div style={{ borderRadius: '0 0 10px 10px', overflow: 'hidden' }}>
-              <UnifiedPlayer request={{ app: 'live', stream: room.stream ?? '', proto: 'http-flv' }} />
+            <div style={{ borderRadius: '0 0 10px 10px', overflow: 'hidden', minHeight: 240, background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              {hasPlayable ? (
+                <UnifiedPlayer request={{ app: 'live', stream: room.stream ?? '', proto: 'http-flv' }} />
+              ) : (
+                <div style={{ color: '#9aa0a6', fontSize: 13, textAlign: 'center', padding: 24, lineHeight: 1.9 }}>
+                  {room.status === 'ended'
+                    ? '本场已结束，暂无实时画面'
+                    : room.status === 'pending'
+                      ? '房间未开始：请先「准备就绪」并配置内容源'
+                      : '房间未配置垫片：开播后将在此显示画面'}
+                </div>
+              )}
             </div>
           </Card>
         </Col>
