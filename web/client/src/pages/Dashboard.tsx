@@ -128,7 +128,10 @@ export default function Dashboard() {
               <Table size="small" rowKey="name" pagination={false} dataSource={containers} columns={[
                 { title: '名称', dataIndex: 'name', width: 120, render: (n: string) => <Tag style={{ fontSize: 11 }}>{n}</Tag> },
                 { title: '类型', dataIndex: 'type', width: 80, render: (t: string) => <span style={{ fontSize: 11, color: 'var(--lp-text-dim)' }}>{t}</span> },
-                { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => <span className={`lp-status-dot ${s === 'running' ? 'live' : 'ended'}`} style={{ width: 6, height: 6 }} /> },
+                { title: '状态', dataIndex: 'status', width: 60, render: (s: string) => {
+                  const cls = s === 'running' ? 'live' : (s === 'error' || s === 'unknown') ? 'error' : 'ended';
+                  return <span className={`lp-status-dot ${cls}`} title={s} style={{ width: 6, height: 6 }} />;
+                } },
               ]} />
             </Card>
           </Col>

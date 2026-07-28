@@ -32,9 +32,9 @@ test('/health 就绪探针返回结构化检查（不依赖外部可达性）', 
     assert.ok([200, 503].includes(res.status), '应为 200 或 503');
     assert.ok(['ok', 'degraded'].includes(body.status));
     assert.ok(body.checks && body.checks.zlm, '应含 zlm 检查');
-    assert.ok(body.checks && body.checks.docker, '应含 docker 检查');
+    assert.ok(body.checks && body.checks.ffmpeg, '应含 ffmpeg 检查');
     assert.ok(typeof body.checks.zlm.ok === 'boolean');
-    assert.ok(typeof body.checks.docker.ok === 'boolean');
+    assert.ok(typeof body.checks.ffmpeg.ok === 'boolean');
     assert.ok(typeof body.ts === 'number');
   } finally {
     await new Promise((r) => server.close(r));

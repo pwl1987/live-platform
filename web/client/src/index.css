@@ -113,6 +113,17 @@ body {
 .lp-status-dot.ready { background: var(--lp-primary); }
 .lp-status-dot.pending { background: #cbd5e1; }
 .lp-status-dot.ended { background: var(--lp-danger); }
+/* 异常态（error/unknown）：脉冲红点，区别于正常停止的静态 ended（R3 清债） */
+.lp-status-dot.error {
+  background: var(--lp-danger);
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5);
+  animation: lpPulseWarn 1.2s infinite;
+}
+@keyframes lpPulseWarn {
+  0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+  70% { box-shadow: 0 0 0 7px rgba(239, 68, 68, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
 @keyframes lpPulse {
   0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4); }
   70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }

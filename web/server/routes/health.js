@@ -34,7 +34,7 @@ router.get('/health', async (_req, res) => {
 
   // ffmpeg 服务可达性（替代 docker socket，FR-4.4 / AC-8）
   const ffmpeg = await checkFfmpegService();
-  checks.docker = ffmpeg.ok ? { ok: true } : { ok: false, error: ffmpeg.error };
+  checks.ffmpeg = ffmpeg.ok ? { ok: true } : { ok: false, error: ffmpeg.error };
 
   const allOk = Object.values(checks).every((c) => c.ok);
   res.status(allOk ? 200 : 503).json({
