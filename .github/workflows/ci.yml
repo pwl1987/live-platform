@@ -11,8 +11,8 @@ jobs:
       run:
         working-directory: web/server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -27,8 +27,8 @@ jobs:
       run:
         working-directory: web/client
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -51,8 +51,8 @@ jobs:
       run:
         working-directory: ffmpeg/service
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - run: npm install --no-package-lock
@@ -78,8 +78,8 @@ jobs:
       run:
         working-directory: ${{ matrix.path }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: 依赖审计（高危及以上，当前为信息性不阻断）
@@ -89,7 +89,7 @@ jobs:
   shellcheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
       - name: Lint shell scripts
@@ -98,7 +98,7 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Validate docker compose
         run: docker compose -f docker-compose.yml config >/dev/null
 
@@ -120,7 +120,7 @@ jobs:
       WEB_PASSWORD: E2eAdmin123456
       STORE_DRIVER: json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: 构建并拉起全栈
         run: docker compose up -d --build
       - name: 等待 web 存活
