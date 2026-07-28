@@ -58,12 +58,15 @@ TOK="$(curl -fsS -b "$JAR" -c "$JAR" "$BASE/api/csrf-token" \
 [ -n "$TOK" ] || fail "未拿到 CSRF token"
 
 ROOM_ID="smoke-$(date +%s)"
-echo "==> 创建房间 (CSRF 写路径) /api/rooms id=$ROOM_ID"
+echo "==> 创建房间 (CSRF 写路径) /api/rooms 请求 id=$ROOM_ID"
 CREATE="$(curl -sS -b "$JAR" -X POST "$BASE/api/rooms" \
   -H "x-csrf-token: $TOK" -H 'Content-Type: application/json' \
   -d "{\"id\":\"$ROOM_ID\",\"name\":\"E2E Smoke\"}")"
 echo "$CREATE"
-echo "$CREATE" | grep -q "\"id\":\"$ROOM_ID\"" || fail "创建房间失败: $CREATE"
+# 服务端按 defaultRoom 规则自行生成 id（忽略客户端 id），以返回 id 为准做后续断言/清理
+ROOM_ID="$(echo "$CREATE" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+[ -n "$ROOM_ID" ] || fail "创建房间失败(未返回 id): $CREATE"
+echo "$CREATE" | grep -q '"status":"pending"' || fail "创建房间失败: $CREATE"
 
 echo "==> 删除房间 (清理) /api/rooms/$ROOM_ID"
 DEL="$(curl -sS -b "$JAR" -X DELETE "$BASE/api/rooms/$ROOM_ID" -H "x-csrf-token: $TOK")"
@@ -79,11 +82,15 @@ media_probe() {
     return 0
   fi
   local stream; stream="smoke-media-$(date +%s)"
-  local rid="room-$stream"
+  local reqid="room-$stream"
   echo "==> 媒体级：创建房间 stream=$stream 并置 ready"
   local C; C="$(curl -sS -b "$JAR" -X POST "$BASE/api/rooms" \
     -H "x-csrf-token: $TOK" -H 'Content-Type: application/json' \
-    -d "{\"id\":\"$rid\",\"name\":\"E2E Media\",\"stream\":\"$stream\"}")"
+    -d "{\"id\":\"$reqid\",\"name\":\"E2E Media\",\"stream\":\"$stream\"}")"
+  echo "$C"
+  # 服务端按 defaultRoom 规则自行生成 id（忽略客户端 id），以返回 id 为准
+  local rid; rid="$(echo "$C" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')"
+  [ -n "$rid" ] || fail "媒体级：创建房间失败(未返回 id): $C"
   echo "$C" | grep -q "\"stream\":\"$stream\"" || fail "媒体级：创建房间失败: $C"
   curl -sS -b "$JAR" -X POST "$BASE/api/rooms/$rid/ready" \
     -H "x-csrf-token: $TOK" >/dev/null \
