@@ -7,6 +7,7 @@ import { startAudioNormalize, stopAudioNormalize, startAudioMonitor, stopAudioMo
 import { epg } from '../lib/epg-manager.js';
 import { scheduleRoom, unscheduleAll } from '../lib/scheduler.js';
 import { runQualityCheck, getQualityBundle, runQualityBatch } from '../lib/quality-checker.js';
+import { getStreamDetail } from '../lib/stream-info.js';
 import { auth } from './_shared.js';
 
 const router = Router();
@@ -35,6 +36,22 @@ router.post('/rooms/:id/ready', async (req, res) => { try { res.json(await rooms
 router.post('/rooms/:id/start', async (req, res) => { try { res.json(await rooms.start(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/stop', async (req, res) => { try { res.json(await rooms.stop(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/reset', async (req, res) => { try { res.json(await rooms.reset(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
+
+// 内容源推流检测（FR：推流模式一键检测）：检查 ZLM 是否正在接收本房间流名的推流
+// 返回 online + 逐轨编码/帧率/码率；未在线给出排查提示（不抛错，前端自行展示状态）。
+router.post('/rooms/:id/source/check', async (req, res) => {
+  const room = rooms.get(req.params.id);
+  if (!room) return res.status(404).json({ error: '房间不存在' });
+  try {
+    const d = await getStreamDetail(room.app || 'live', room.stream);
+    if (d.online) {
+      return res.json({ online: true, ...d });
+    }
+    return res.json({ online: false, message: '未检测到推流，请确认推流地址、流名与网络连通', ...d });
+  } catch (e) {
+    return res.status(500).json({ online: false, error: e.message });
+  }
+});
 
 // 一键信号质检（Story 5-1 / FR-F-11）：在 ffmpeg 容器内跑 ffprobe 并生成结构化报告
 router.get('/rooms/:id/quality', (req, res) => {

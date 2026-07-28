@@ -7,6 +7,8 @@ import fs from 'fs';
 import * as zlm from './zlm-client.js';
 import { checkFfmpegService } from './ffmpeg-client.js';
 import { listActiveJobs } from './job-dispatch.js';
+import { getStreamDetail } from './stream-info.js';
+import { generateUrls } from './url-generator.js';
 
 // 读取 /proc/stat 计算 CPU 使用率（需要上一次采样）
 let lastCpu = null;
@@ -75,18 +77,53 @@ export async function getStreamStats() {
       zlm.getMediaList(),
       zlm.getStatistic(),
     ]);
-    const streams = media.data || [];
-    return {
-      totalStreams: streams.length,
-      streams: streams.map((s) => ({
+    const raw = media.data || [];
+
+    // 按 app/stream 去重，逐路调 getStreamDetail 拿编码/帧率/在线协议（getMediaList 每条是单 schema 副本）
+    const keys = new Set();
+    const detailCache = new Map();
+    await Promise.all(raw.map(async (s) => {
+      const k = `${s.app || 'live'}/${s.stream}`;
+      if (keys.has(k)) return;
+      keys.add(k);
+      try {
+        detailCache.set(k, await getStreamDetail(s.app || 'live', s.stream));
+      } catch {
+        detailCache.set(k, {});
+      }
+    }));
+
+    const streams = raw.map((s) => {
+      const k = `${s.app || 'live'}/${s.stream}`;
+      const d = detailCache.get(k) || {};
+      let pull = {};
+      try { pull = generateUrls(s.app || 'live', s.stream).play; } catch { pull = {}; }
+      return {
         app: s.app,
         stream: s.stream,
         schema: s.schema,
         readerCount: s.readerCount,
         totalReaderCount: s.totalReaderCount,
         originType: s.originType,
-        bytesSpeed: s.bytesSpeed,  // 码率 bytes/s
-      })),
+        bytesSpeed: s.bytesSpeed,  // 码率 bytes/s（总）
+        // 逐流 enrich：编码/帧率/分辨率/在线协议/拉流地址
+        online: d.online ?? null,
+        schemas: d.schemas ?? null,
+        videoCodec: d.videoCodec ?? null,
+        audioCodec: d.audioCodec ?? null,
+        fps: d.fps ?? null,
+        width: d.width ?? null,
+        height: d.height ?? null,
+        audioSampleRate: d.audioSampleRate ?? null,
+        audioChannels: d.audioChannels ?? null,
+        videoBitrate: d.videoBitrate ?? null,
+        audioBitrate: d.audioBitrate ?? null,
+        pull,
+      };
+    });
+    return {
+      totalStreams: streams.length,
+      streams,
       statistic: stat.data || {},
     };
   } catch (e) {
