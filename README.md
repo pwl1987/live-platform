@@ -78,5 +78,5 @@ cd web/client && npm install && npm run lint && npm run build
 |----|------|
 | 流媒体内核 | ZLMediaKit 开源版（MIT，可商用）|
 | 前端 | React 18 + Vite + TypeScript + Ant Design 5 |
-| 后端 | Node.js 20 + Express |
+| 后端 | Node.js 24 + Express |
 | 部署 | Docker Compose |

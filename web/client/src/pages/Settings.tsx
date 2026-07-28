@@ -185,7 +185,7 @@ export default function Settings() {
         <Descriptions column={1} size="small">
           <Descriptions.Item label="流媒体内核">ZLMediaKit（拉流代理 / 录制 / 转协议 / hook 鉴权）</Descriptions.Item>
           <Descriptions.Item label="前端">React 18 + Vite + TypeScript + Ant Design 5</Descriptions.Item>
-          <Descriptions.Item label="后端">Node.js 20 + Express</Descriptions.Item>
+          <Descriptions.Item label="后端">Node.js 24 + Express</Descriptions.Item>
           <Descriptions.Item label="音视频处理">ffmpeg（假直播 / 转码 / 延时 / 归一化 / 切播）</Descriptions.Item>
           <Descriptions.Item label="部署">Docker Compose</Descriptions.Item>
           <Descriptions.Item label="协议支持">RTMP / RTSP / HLS / HTTP-FLV / WebRTC / SRT</Descriptions.Item>

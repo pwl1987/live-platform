@@ -121,7 +121,7 @@
   - 新增 `lib/upload-validation.js`：双层防御——`makeFileFilter` 按**扩展名 + 声明 MIME** 流式前拦截（素材库排除 svg 防 XSS；备份限 .tar.gz/.tgz/.gz）；`validateMagic` 权威**魔术字节**校验（拒 `MZ/ELF/#!` 危险可执行签名 + `file-type` 内容/后缀一致性核对，伪装 `.exe→.png` 被拦）；`isGzip` 强制备份包 gzip 魔术。
   - 新增 `lib/error-envelope.js`：`errorEnvelope`（`{code,message,error,requestId}`，保留 `error` 兼容前端）+ `httpStatusFromError`（body 超限→413 / multer→400）；404 与全局错误处理器统一套用。`requestIdMiddleware` 注入 `req.id` 并修复审计日志 `req.id` 长期 `undefined`。
   - `package.json` 精确锁定 `file-type@22.0.1`（动态 import 懒加载，缺失优雅降级）。
-  - 单测 11（upload-validation）+ 集成 4（body-limit）+ 回归 76（合计 **91/91**，node:20-alpine 容器）。
+  - 单测 11（upload-validation）+ 集成 4（body-limit）+ 回归 76（合计 **91/91**，node:24-alpine 容器）。
 - **P2 衍生（刻意未做，留痕 R-19~R-21）**：全量错误信封化（仅安全拒绝 + 404 套用，路由内 `{error}` 历史写法未统一，避免前端 12 处 `data.error` 回归）、tar 解压路径穿越防护（`/backup/import` 仍 `tar -xzf /` 未加 `--no-same-owner`，属备份模块既有风险，建议独立加固 Story）、分接口差异化 body 上限（当前无超大 JSON 业务）。
 
 ## ✅ 已闭环（Story 1-6b · 上传全维度加固）
