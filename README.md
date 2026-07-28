@@ -35,6 +35,35 @@ sudo ufw allow 8000,10080/udp
 
 访问 Web 控制台：`http://<服务器IP>:3000`（默认密码：`admin123`，**请登录后立即修改**，详见下方「安全与鉴权」）
 
+## 📦 容器镜像（GHCR）
+
+本仓库通过 GitHub Actions（`.github/workflows/publish.yml`）在推送 `v*` 标签时**自动构建并推送**以下镜像到 GitHub Container Registry，无需本地构建即可部署：
+
+| 镜像 | 说明 |
+|------|------|
+| `ghcr.io/pwl1987/live-platform/web:VERSION` | Web 控制台（React + Node.js 合一） |
+| `ghcr.io/pwl1987/live-platform/ffmpeg:VERSION` | ffmpeg 常驻服务（ffmpeg-as-a-Service） |
+| `ghcr.io/pwl1987/live-platform/zlm:VERSION` | ZLMediaKit 流媒体内核 |
+
+每个镜像均同时打 `:VERSION` 与 `:latest` 标签（`VERSION` 见 [Releases](https://github.com/pwl1987/live-platform/releases)）。
+
+**使用预构建镜像部署**（跳过本地构建，加快上线）：
+
+```bash
+# 直接拉取
+docker pull ghcr.io/pwl1987/live-platform/web:latest
+docker pull ghcr.io/pwl1987/live-platform/ffmpeg:latest
+docker pull ghcr.io/pwl1987/live-platform/zlm:latest
+
+# 或在 compose 覆盖文件中指定 image（示例 compose.override.yml）
+# services:
+#   web:    { image: ghcr.io/pwl1987/live-platform/web:latest }
+#   ffmpeg: { image: ghcr.io/pwl1987/live-platform/ffmpeg:latest }
+#   zlm:    { image: ghcr.io/pwl1987/live-platform/zlm:latest }
+```
+
+> 默认 `docker compose up -d --build` 仍走本地构建；生产环境建议固定 `:VERSION` 而非 `:latest`，保证可复现。
+
 ## 🔌 端口
 
 | 端口 | 协议 | 用途 |
