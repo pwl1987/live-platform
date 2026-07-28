@@ -107,10 +107,18 @@ router.post('/rooms/:id/quality/run', async (req, res) => {
 });
 
 // 房间功能配置（通配，放最后）
-router.post('/rooms/:id/:feature', (req, res) => {
+router.post('/rooms/:id/:feature', async (req, res) => {
   const valid = ['source', 'filler', 'epg', 'forwards', 'record', 'insert', 'transcode', 'overlays', 'schedule'];
   if (!valid.includes(req.params.feature)) return res.status(400).json({ error: '无效功能' });
-  try { res.json(rooms.setFeature(req.params.id, req.params.feature, req.body)); }
+  try {
+    const updated = rooms.setFeature(req.params.id, req.params.feature, req.body);
+    // 设置 filler 后按房间状态维护 filler job 生命周期：
+    // ready 房间立即派发垫片，确保预览即有流（fix: 事后设 filler 不推流 / 清除 filler 停 job）
+    if (req.params.feature === 'filler') {
+      return res.json(await rooms.refreshFiller(req.params.id));
+    }
+    res.json(updated);
+  }
   catch (e) { res.status(400).json({ error: e.message }); }
 });
 

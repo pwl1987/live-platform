@@ -62,7 +62,8 @@ function send(socket, obj) {
 // 向某 job 的全部订阅连接（submit/cancel 等）广播状态消息（多播，支持 cancel 连接也收到终态）
 function broadcast(id, msg) {
   const entry = registry.get(id);
-  if (!entry || !Array.isArray(entry.sockets)) return;
+  // entry.sockets 为 Set（非 Array），须用 instanceof 判断，否则常驻 job 的 running/error 永不回传
+  if (!entry || !(entry.sockets instanceof Set) || entry.sockets.size === 0) return;
   for (const s of entry.sockets) {
     if (!s.destroyed) send(s, { id, ...msg });
   }
@@ -114,7 +115,11 @@ function handleSubmit(job, socket) {
     },
     onSpawn: (pid) => {
       const e = registry.get(id);
-      if (e) e.pid = pid;
+      if (e) { e.pid = pid; e.status = 'running'; }
+      // 进程已拉起（pid 已知）即回报 running：常驻 job（filler/转码/切播）拉起即视为派发成功。
+      // 关键：ffmpeg 经 cpulimit/prlimit 包裹后 stderr 为全缓冲，首个输出块要等进程退出才 flush，
+      // 若只在首个数据块回报 running，则常驻 job 在存活期间永不回报，导致 web 侧 submitJob 无限等待超时。
+      broadcast(id, { id, status: 'running', pid });
     },
   }).then((res) => {
     const entry = registry.get(id);
@@ -122,7 +127,8 @@ function handleSubmit(job, socket) {
     const finalStatus = cancelling ? 'cancelled' : res.status;
     const signal = res.signal || (cancelling ? 'SIGTERM' : null);
     const sockets = entry ? entry.sockets : null;
-    registry.set(id, { status: finalStatus, pid: entry ? entry.pid : null, exitCode: res.exitCode, signal, adopted: false });
+    // 保留 sockets，使终态广播与后续查询仍可达订阅连接（fix: 原实现丢失 sockets 导致 error 不回传）
+    registry.set(id, { status: finalStatus, pid: entry ? entry.pid : null, exitCode: res.exitCode, signal, adopted: false, sockets });
     if (sockets) for (const s of sockets) if (!s.destroyed) send(s, { id, status: finalStatus, exitCode: res.exitCode, signal, stdout: res.stdout, stderr: res.stderr });
   });
 }

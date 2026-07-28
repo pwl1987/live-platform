@@ -676,7 +676,8 @@ describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-
     const app = express();
     app.use(express.json());
     const reconcileRouter = (await import('../../routes/reconcile.js')).default;
-    app.use('/api/reconcile', reconcileRouter);
+    // 与生产挂载一致：index.js 以无前缀 router.use(reconcileRouter) 挂载，子路由自带 /reconcile 前缀
+    app.use('/api', reconcileRouter);
     const server = app.listen(0);
     const { port } = server.address();
     try {

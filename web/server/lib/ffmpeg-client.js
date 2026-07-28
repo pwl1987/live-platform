@@ -21,7 +21,8 @@ export function buildJobMessage({ id = randomUUID(), type, cmd, env = {}, timeou
 
 // 提交一个 ffmpeg job。
 // @returns {Promise<{status, events, exitCode?, signal?, stdout?, stderr?, error?}>}
-//   status 终态为 'done' | 'error'；events 为收到的全部 NDJSON 状态消息数组。
+//   status：常驻 job（filler/转码/切播等）拉起即视为成功，故收到 'running' 即放行；
+//   一次性 job 仍以 'done' | 'error' 终态结算。events 为收到的全部 NDJSON 状态消息数组。
 export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, sock = DEFAULT_SOCK, retries = 0 } = {}) {
   return new Promise((resolve, reject) => {
     const events = [];
@@ -29,8 +30,21 @@ export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, s
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      clearTimeout(submitTimeout);
       resolve({ status: result.status, events, ...result });
     };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(submitTimeout);
+      reject(err);
+    };
+    // 整体超时兜底：常驻 job 不会自然结束，若超过阈值仍未收到 running/done（如 ffmpeg 二进制缺失、
+    // 服务异常），主动 reject 避免 Promise 永久挂起（R3 同源防护，沿用 queryJobStatus 思路）。
+    const submitTimeoutMs = Number(process.env.FFMPEG_SUBMIT_TIMEOUT_MS || 15000);
+    const submitTimeout = setTimeout(() => {
+      fail(new Error(`submitJob 超时（>${submitTimeoutMs}ms 未收到 running/done）: ${id}`));
+    }, submitTimeoutMs);
     let attempt = 0;
     const connect = () => {
       const socket = net.connect(sock);
@@ -50,6 +64,13 @@ export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, s
             continue;
           }
           events.push(msg);
+          // 常驻 job（如 filler 用 -stream_loop -1）永不结束：收到 running（进程已拉起并出帧）即视为派发成功，
+          // 立即放行，避免上层 dispatchJob/startFiller 永久挂起。
+          if (msg.status === 'running') {
+            socket.destroy();
+            finish(msg);
+            return;
+          }
           if (msg.status === 'done' || msg.status === 'error') {
             socket.destroy();
             finish(msg);
@@ -63,7 +84,7 @@ export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, s
           setTimeout(connect, 200);
           return;
         }
-        reject(
+        fail(
           new Error(
             `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
           ),

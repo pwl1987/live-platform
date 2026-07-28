@@ -125,6 +125,27 @@ async function stopFiller(room) {
   if (room.fillerContainer) await _cancelJobDispatch(`filler-${room.id}`).catch(() => { });
 }
 
+// 动态设置/更新 filler 后，依据房间状态维护 filler job 生命周期（FR-9：ready 房间常驻垫片）。
+// - 清除 filler（ready 且无活动兜底）：停掉 filler job，释放流名。
+// - 设置 filler 且房间为 ready：立即派发垫片，使预览即有流（修复「ready 事后设 filler 不推流」）。
+// - live 状态：垫片仅由断源兜底(fallbackToFiller)负责，不在此主动推，避免与主源冲突。
+export async function refreshFiller(id) {
+  const room = store.get(id);
+  if (!room) throw new Error('房间不存在');
+  if (!room.filler) {
+    if (room.status === 'ready' && !room.fillerActive) {
+      await stopFiller(room).catch(() => { });
+      store.update(id, { fillerContainer: null, fillerActive: false });
+    }
+    return store.get(id);
+  }
+  if (room.status === 'ready' && !room.fillerActive) {
+    const extra = await startFiller(room);
+    store.update(id, { ...extra });
+  }
+  return store.get(id);
+}
+
 // ============ 切播内建状态机（FR-10 / AD-13）============
 // 取代旧 switcher-manager：切播状态单一归属 room.switcher，room-manager 是唯一可变更者。
 const SWITCH_TARGETS = { MAIN: 0, BACKUP: 1, SLATE: 2 };
@@ -247,6 +268,14 @@ export async function restoreRooms() {
   // 切播 failover 监控先恢复（FR-12.5）
   restoreSwitchers();
 
+  // 一次性拉取 ZLM 实际流列表，供 filler 僵尸检测（FR-12.3 补强：ffmpeg 报 running 但 ZLM 无流须重派）
+  let mediaList = [];
+  try {
+    const r = await _zlm.getMediaList();
+    mediaList = Array.isArray(r?.data) ? r.data : [];
+  } catch { mediaList = []; }
+  const actualKeys = new Set(mediaList.map((m) => _streamKey(m.app || 'live', m.stream)));
+
   for (const room of store.list()) {
     try {
       if (room.status === 'live') {
@@ -299,14 +328,14 @@ export async function restoreRooms() {
           await restoreJob(`filler-${room.id}`, 'fake-live', async () => {
             const extra = await startFiller(room);
             store.update(room.id, extra);
-          });
+          }, { expectStreamKey: _streamKey('live', room.stream), actualKeys });
         }
       } else if (room.status === 'ready' && room.filler) {
         // ready 房间：垫片应在 ffmpeg 服务运行（FR-12.3）
         await restoreJob(`filler-${room.id}`, 'fake-live', async () => {
           const extra = await startFiller(room);
           store.update(room.id, extra);
-        });
+        }, { expectStreamKey: _streamKey('live', room.stream), actualKeys });
       }
     } catch (e) {
       // 单房间恢复异常隔离：绝不影响其他房间与 web 启动（FR-12.7）
@@ -317,7 +346,7 @@ export async function restoreRooms() {
 
 // 单个 ffmpeg job 的恢复：先探活在跑与否，在跑则 adopt（不重复派发），否则 re-dispatch 续播。
 // ffmpeg 服务不可达时降级跳过（不阻塞启动，留待 Story 4.2 reconcile 兜底）。
-async function restoreJob(name, type, reDispatchFn) {
+async function restoreJob(name, type, reDispatchFn, opts = {}) {
   let up;
   try {
     const svc = await _checkFfmpegService();
@@ -333,6 +362,13 @@ async function restoreJob(name, type, reDispatchFn) {
   try {
     st = await _queryJobStatus(name);
   } catch {
+    st = 'unknown';
+  }
+  // 僵尸保护（filler）：ffmpeg 报 running 但 ZLM 无对应流，说明进程已死/被抢占，
+  // 不能 adopt，必须取消后重派，否则垫片静默消失（FR-12.3 补强）。
+  if (st === 'running' && opts.expectStreamKey && opts.actualKeys && !opts.actualKeys.has(opts.expectStreamKey)) {
+    console.warn(`[room] restoreJob ${name}: 报 running 但 ZLM 无流 ${opts.expectStreamKey}，视为僵尸，取消重派`);
+    await _cancelJobDispatch(name).catch(() => { });
     st = 'unknown';
   }
   if (st === 'running') {
@@ -453,10 +489,8 @@ function buildExpectedStreams() {
 }
 
 // ZLM 侧对账：重挂缺失的声明流（幂等），检测孤儿流（保守清理）。
-async function reconcileZlm(expected) {
-  const list = await _zlm.getMediaList();
-  const actual = Array.isArray(list?.data) ? list.data : [];
-  const actualKeys = new Set(actual.map((m) => _streamKey(m.app, m.stream)));
+// actual / actualKeys 由 reconcile() 统一拉取，避免重复调用 ZLM。
+async function reconcileZlm(expected, actualKeys, actual) {
   const missing = [];
   const reattached = [];
   const orphan = [];
@@ -518,7 +552,7 @@ async function reconcileZlm(expected) {
 }
 
 // ffmpeg 侧对账：确保声明 job 在跑（复用 4.1 adopt-aware），未声明 job 按 4.3 adopt-not-kill 裁定
-async function reconcileFfmpeg(aggressive = false) {
+async function reconcileFfmpeg(aggressive = false, actualKeys = new Set()) {
   const declared = [];
   for (const room of store.list()) {
     if (room.transcode?.active) declared.push({ name: `tc-${room.id}`, type: 'transcode', room });
@@ -532,9 +566,20 @@ async function reconcileFfmpeg(aggressive = false) {
   const redispatched = [];
   for (const d of declared) {
     try {
-      const st = await _queryJobStatus(d.name);
+      let st = await _queryJobStatus(d.name);
+      const streamKey = _streamKey('live', d.room.stream);
+      // 僵尸保护（filler）：ffmpeg 报 running 但 ZLM 无对应流 → 取消并重派，避免垫片静默消失
+      if (d.type === 'fake-live' && st === 'running' && !actualKeys.has(streamKey)) {
+        console.warn(`[room] reconcileFfmpeg ${d.name}: 报 running 但 ZLM 无流 ${streamKey}，取消重派`);
+        await _cancelJobDispatch(d.name).catch(() => { });
+        st = 'unknown';
+      }
       if (st === 'running') {
         _adoptJob(d.name, d.type); // 在跑则 adopt，避免重复派发
+        // adopt 时回填 fillerContainer，保证前端预览态正确（不覆盖已正确的值）
+        if (d.type === 'fake-live' && !d.room.fillerContainer) {
+          store.update(d.room.id, { fillerContainer: d.name });
+        }
       } else {
         await restoreJob(d.name, d.type, async () => {
           if (d.type === 'transcode') {
@@ -546,7 +591,7 @@ async function reconcileFfmpeg(aggressive = false) {
             const extra = await startFiller(d.room);
             store.update(d.room.id, extra);
           }
-        });
+        }, { expectStreamKey: streamKey, actualKeys });
         redispatched.push(d.name);
       }
     } catch (e) {
@@ -634,9 +679,16 @@ export async function reconcile() {
   _reconciling = true;
   try {
     const aggressive = process.env.RECONCILE_AGGRESSIVE_CLEANUP === 'true';
+    // 统一拉取 ZLM 实际流列表，供 ZLM/ffmpeg 两侧对账复用（含 filler 僵尸检测）
+    let mediaList = [];
+    try {
+      const r = await _zlm.getMediaList();
+      mediaList = Array.isArray(r?.data) ? r.data : [];
+    } catch { mediaList = []; }
+    const actualKeys = new Set(mediaList.map((m) => _streamKey(m.app || 'live', m.stream)));
     const expected = buildExpectedStreams();
-    const zlm = await reconcileZlm(expected);
-    const ffmpeg = await reconcileFfmpeg(aggressive);
+    const zlm = await reconcileZlm(expected, actualKeys, mediaList);
+    const ffmpeg = await reconcileFfmpeg(aggressive, actualKeys);
     const records = await reconcileRecords();
     const report = {
       timestamp: new Date().toISOString(),
@@ -915,6 +967,9 @@ export const rooms = {
     store.update(id, { status: 'ready', ...extra });
     return store.get(id);
   },
+
+  // 动态设置/更新 filler 后维护 filler job 生命周期（fix: ready 房间事后设 filler 需立即派发）
+  refreshFiller: (id) => refreshFiller(id),
 
   // 停止某功能（手动控制用）
   stopFeature: async (id, feature) => {

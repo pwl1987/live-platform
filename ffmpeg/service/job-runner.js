@@ -66,8 +66,11 @@ export function runJob(job, hooks = {}) {
   const args = buildFfmpegArgs(cmd, cpuLimit);
   // per-job 配额包装（FR-8）：前缀存在时以 cpulimit/prlimit 作为入口，其转发 SIGTERM 至 ffmpeg。
   const prefix = _quotaPrefix({ cpuLimit, memLimit });
+  // 带配额前缀时，cpulimit/prlimit 链式转发到 ffmpeg：prlimit 的 `--` 之后必须是 ffmpeg 可执行文件，
+  // 不能是 ffmpeg 的参数（如 -threads）。故前缀后显式插入 FFMPEG_BIN，再接 ffmpeg 参数（含 -threads）。
+  // 旧实现漏插 FFMPEG_BIN，导致 prlimit 把 -threads 当成待执行程序而立即失败（defunct），ffmpeg 永不运行。
   const command = prefix.length ? prefix[0] : FFMPEG_BIN;
-  const fullArgs = prefix.length ? [...prefix.slice(1), ...args] : args;
+  const fullArgs = prefix.length ? [...prefix.slice(1), FFMPEG_BIN, ...args] : args;
   const childEnv = { ...process.env, ...env, LP_JOB_ID: String(id), LP_JOB_MARKER: 'live-platform', LP_JOB_TYPE: jobType || env.LP_JOB_TYPE || 'unknown' };
 
   return new Promise((resolve) => {
