@@ -81,6 +81,27 @@ function handleConnection(socket) {
   });
 }
 
+const cmdRegistry = new Map(); // id -> { child: ChildProcess }
+
+function handleCommand(job, socket) {
+  const { id, command } = job;
+  if (!id || !command) {
+    send(socket, { id, status: 'error', error: '缺少 id 或 command' });
+    return;
+  }
+  const entry = cmdRegistry.get(id);
+  if (!entry || !entry.child || entry.child.killed || !entry.child.stdin.writable) {
+    send(socket, { id, status: 'error', error: '进程不存在或 stdin 不可写' });
+    return;
+  }
+  try {
+    entry.child.stdin.write(command + '\n');
+    send(socket, { id, status: 'ok' });
+  } catch (e) {
+    send(socket, { id, status: 'error', error: String(e.message || e) });
+  }
+}
+
 function processJob(line, socket) {
   let job;
   try {
@@ -93,6 +114,7 @@ function processJob(line, socket) {
   if (kind === 'cancel') return handleCancel(job, socket);
   if (kind === 'query') return handleQuery(job, socket);
   if (kind === 'capabilities') return handleCapabilities(job, socket);
+  if (kind === 'command') return handleCommand(job, socket);
   return handleSubmit(job, socket);
 }
 
@@ -120,6 +142,11 @@ function handleSubmit(job, socket) {
       // 关键：ffmpeg 经 cpulimit/prlimit 包裹后 stderr 为全缓冲，首个输出块要等进程退出才 flush，
       // 若只在首个数据块回报 running，则常驻 job 在存活期间永不回报，导致 web 侧 submitJob 无限等待超时。
       broadcast(id, { id, status: 'running', pid });
+    },
+    registerCmd: (jid, child) => {
+      cmdRegistry.set(jid, { child });
+      // process 退出时自动清理 cmdRegistry
+      child.on('exit', () => { cmdRegistry.delete(jid); });
     },
   }).then((res) => {
     const entry = registry.get(id);

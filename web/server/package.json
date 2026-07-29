@@ -17,8 +17,8 @@
   },
   "dependencies": {
     "acorn": "^8.17.0",
-    "better-sqlite3": "^11.8.0",
     "axios": "^1.7.2",
+    "better-sqlite3": "^11.8.0",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
     "express": "^4.22.2",
@@ -29,7 +29,8 @@
     "node-cron": "^3.0.3",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
-    "tar": "7.4.3"
+    "tar": "7.4.3",
+    "zeromq": "^6.5.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

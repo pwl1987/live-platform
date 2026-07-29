@@ -21,6 +21,7 @@ interface Props {
   request?: PlayRequest; // 结构化请求（优先）
   url?: string; // 或直接给完整地址
   autoPlay?: boolean;
+  onPlaying?: () => void; // 播放就绪回调（用于 SmoothPlayer 双槽切换）
 }
 
 const MAX_RETRY = 5;
@@ -36,7 +37,7 @@ function buildUrl(req: PlayRequest, base: string): string {
 }
 
 // AD-17-P1 单一播放器：三态机（idle→loading→playing→error）+ 三种协议分支 + 资源清理 + 重连策略（§6.3）
-export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) {
+export default function UnifiedPlayer({ request, url, autoPlay = true, onPlaying }: Props) {
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
   const base = resolvePlayBase({ playBaseUrl, zlmHttpPort });
@@ -48,6 +49,8 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
   const cancelledRef = useRef(false);
   const connectRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const streamKeyRef = useRef('');
+  const onPlayingRef = useRef(onPlaying);
+  onPlayingRef.current = onPlaying;
 
   const [state, setState] = useState<PlayerState>('idle');
   const [, setAttempt] = useState(0);
@@ -195,6 +198,11 @@ export default function UnifiedPlayer({ request, url, autoPlay = true }: Props) 
 
   // 始终让重连调用最新版本的 connect（捕获最新 target/base）
   connectRef.current = connect;
+
+  // 播放就绪回调（用于 SmoothPlayer 双槽切换感知）
+  useEffect(() => {
+    if (state === 'playing' && onPlayingRef.current) onPlayingRef.current();
+  }, [state]);
 
   useEffect(() => {
     cancelledRef.current = false;

@@ -19,12 +19,17 @@ export function generateUrls(app, stream, params = {}, cdn = getTuning().cdn) {
 
   const query = params.token ? `?token=${params.token}` : '';
 
+  // PGM 模式：内容源推流到主源 _src（与垫片 _filler 分离），对外拉流仍为 live/<stream>（PGM 成品）
+  const pgm = !!params.pgm;
+  const publishStream = pgm ? `${stream}_src` : stream;
   // 给定 IP 生成完整地址
   function urlsFor(ip) {
     return {
-      rtmp: `rtmp://${ip}:${rtmpPort}/${app}/${stream}${query}`,
-      rtsp: `rtsp://${ip}:${rtspPort}/${app}/${stream}${query}`,
-      srt: `srt://${ip}:${srtPort}?streamid=#!::r=${app}/${stream},m=publish${params.token ? `,token=${params.token}` : ''}`,
+      rtmp: `rtmp://${ip}:${rtmpPort}/${app}/${publishStream}${query}`,
+      rtsp: `rtsp://${ip}:${rtspPort}/${app}/${publishStream}${query}`,
+      // WebRTC 推流（WHIP）：type=push；ZLM 默认只生成拉流(type=play)，故推流需显式给出
+      webrtc: `http://${ip}:${webrtcPort}/index/api/webrtc?app=${app}&stream=${publishStream}&type=push${params.token ? `&token=${params.token}` : ''}`,
+      srt: `srt://${ip}:${srtPort}?streamid=#!::r=${app}/${publishStream},m=publish${params.token ? `,token=${params.token}` : ''}`,
     };
   }
   function playUrlsFor(ip) {
@@ -33,8 +38,8 @@ export function generateUrls(app, stream, params = {}, cdn = getTuning().cdn) {
       rtsp: `rtsp://${ip}:${rtspPort}/${app}/${stream}${query}`,
       'http-flv': `http://${ip}:${httpPort}/${app}/${stream}.live.flv${query}`,
       hls: `http://${ip}:${httpPort}/${app}/${stream}/hls.m3u8${query}`,
-      'http-ts': `http://${ip}:${httpPort}/${app}/${stream}.ts${query}`,
-      webrtc: `http://${ip}:${webrtcPort}/index/api/webrtc.app=live&stream=${stream}&type=play`,
+      'http-ts': `http://${ip}:${httpPort}/${app}/${stream}.live.ts${query}`,
+      webrtc: `http://${ip}:${webrtcPort}/index/api/webrtc?app=${app}&stream=${stream}&type=play`,
       srt: `srt://${ip}:${srtPort}?streamid=#!::r=${app}/${stream},m=request${params.token ? `,token=${params.token}` : ''}`,
     };
   }
@@ -99,7 +104,7 @@ export function buildCdnUrls(app, stream, params = {}, cdn = getTuning().cdn) {
   const playFor = (host) => ({
     hls: `${proto}://${host}/${app}/${stream}/hls.m3u8${q}`,
     'http-flv': `${proto}://${host}/${app}/${stream}.live.flv${q}`,
-    'http-ts': `${proto}://${host}/${app}/${stream}.ts${q}`,
+    'http-ts': `${proto}://${host}/${app}/${stream}.live.ts${q}`,
   });
 
   return {

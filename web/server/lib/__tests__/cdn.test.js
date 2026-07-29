@@ -21,7 +21,7 @@ test('仅设 CDN_BASE_URL（无节点）时取 base host 作为唯一边缘', ()
   assert.equal(c.play[0].node, 'cdn.example.com');
   assert.equal(c.play[0].hls, 'https://cdn.example.com/live/s1/hls.m3u8');
   assert.equal(c.play[0]['http-flv'], 'https://cdn.example.com/live/s1.live.flv');
-  assert.equal(c.play[0]['http-ts'], 'https://cdn.example.com/live/s1.ts');
+  assert.equal(c.play[0]['http-ts'], 'https://cdn.example.com/live/s1.live.ts');
 });
 
 test('CDN_NODES 多边缘节点全部生成', () => {

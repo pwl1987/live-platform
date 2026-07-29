@@ -29,6 +29,6 @@ router.post('/source/check', async (req, res) => {
   res.json(await checkStream(url));
 });
 
-router.get('/urls', (req, res) => res.json(generateUrls(req.query.app || 'live', req.query.stream || 'live', { token: req.query.token })));
+router.get('/urls', (req, res) => res.json(generateUrls(req.query.app || 'live', req.query.stream || 'live', { token: req.query.token, pgm: req.query.pgm === 'true' || req.query.pgm === '1' })));
 
 export default router;

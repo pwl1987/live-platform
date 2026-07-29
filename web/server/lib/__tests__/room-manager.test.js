@@ -10,8 +10,8 @@ import express from 'express';
 
 let rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms;
 let reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop;
-let startSource, probeAndDecide, failoverToBackup, _revertToMain, getSourceUrls, isFailoverEnabled;
-let dispatchCalls, cancelCalls, createCalls, zlmCalls;
+let startSource, probeAndDecide, failoverToBackup, _revertToMain, getSourceUrls, isFailoverEnabled, setPgmMap;
+let dispatchCalls, cancelCalls, createCalls, zlmCalls, sendCmdCalls;
 let adoptCalls, runningJobs, queryJobImpl, ffmpegUp, throwFor, mediaOnline;
 let mediaList = [];
 let mediaRecording = false;
@@ -30,6 +30,7 @@ function injectFakes() {
   cancelCalls = [];
   createCalls = [];
   zlmCalls = [];
+  sendCmdCalls = [];
   zlmProxyArgs = [];
   adoptCalls = [];
   runningJobs = new Set();
@@ -40,13 +41,14 @@ function injectFakes() {
   mediaRecording = false;
   const fakeDispatch = async (job) => {
     if (throwFor.has(job.name)) throw new Error('simulated dispatch failure');
-    dispatchCalls.push(job);
+    if (job.type !== 'pgm') dispatchCalls.push(job); // PGM 合成层是基础设施，不计入业务派发断言
     runningJobs.add(job.name);
     return { id: job.name };
   };
   const fakeCancel = async (key) => { cancelCalls.push(key); return {}; };
   const fakeZlm = {
     getMediaInfo: async () => { zlmCalls.push('getMediaInfo'); return { data: { online: mediaOnline } }; },
+    isMediaOnline: async (p) => { zlmCalls.push('isMediaOnline'); const s = (p && p.stream) || ''; if (s.endsWith('_src') || s.endsWith('_filler')) return { code: 0, online: mediaOnline }; if (s.includes('_pgm_swap') || s.includes('_pgm')) return { code: 0, online: true }; return { code: 0, online: false }; },
     getMediaList: async () => ({ data: mediaList }),
     addStreamProxy: async (p) => { zlmCalls.push('addStreamProxy'); zlmProxyArgs.push(p); return { data: { key: 'k' } }; },
     isNativeMultiSourceSupported: () => nativeMultiSource,
@@ -58,10 +60,12 @@ function injectFakes() {
     startRecord: async () => { zlmCalls.push('startRecord'); return {}; },
     stopRecord: async () => { zlmCalls.push('stopRecord'); return {}; },
     isRecording: async () => { zlmCalls.push('isRecording'); return { data: { recording: mediaRecording } }; },
+    closeStreams: async () => { zlmCalls.push('closeStreams'); return {}; },
   };
   const fakeAdopt = (id, type) => { adoptCalls.push([id, type]); return { id, type, status: 'running' }; };
   const fakeQuery = async (name) => queryJobImpl(name);
   const fakeSvc = async () => ({ ok: ffmpegUp });
+  const fakeSendCommand = async (p) => { sendCmdCalls.push(p); return { id: p.id, status: 'ok' }; };
   __setDeps({
     zlm: fakeZlm,
     dispatchJob: fakeDispatch,
@@ -71,6 +75,7 @@ function injectFakes() {
     adoptJob: fakeAdopt,
     queryJobStatus: fakeQuery,
     checkFfmpegService: fakeSvc,
+    sendCommand: fakeSendCommand,
   });
 }
 
@@ -88,7 +93,8 @@ before(async () => {
   process.env.HOST_CONFIG_PATH = tmp;
   ({ rooms, __setDeps, __resetDeps, fallbackToFiller, resumeFromFiller, restoreSwitchers, restoreRooms,
     reconcile, getReconcileReport, startReconcileLoop, stopReconcileLoop,
-    startSource, probeAndDecide, failoverToBackup, revertToMain: _revertToMain, getSourceUrls, isFailoverEnabled } =
+    startSource, probeAndDecide, failoverToBackup, revertToMain: _revertToMain, getSourceUrls, isFailoverEnabled,
+    setPgmMap } =
     await import('../room-manager.js'));
   // 注入 transcode-manager 的硬件加速探测桩，避免测试触达 ffmpeg 服务 socket
   const tm = await import('../transcode-manager.js');
@@ -123,18 +129,20 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     assert.equal(r.fillerActive, false);
   });
 
-  test('start：停垫片切主源，fillerActive=false，不再调用 createAndStart', async () => {
+  test('start：保留垫片（PGM 地图1 输入）、启用 PGM 合成层；主源在线则 PGM 出推流', async () => {
     const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
     await rooms.ready(room.id);
     const r = await rooms.start(room.id);
     assert.equal(r.status, 'live');
     assert.equal(r.fillerActive, false);
-    assert.ok(cancelCalls.includes(`filler-${room.id}`), '停垫片应 cancelJobDispatch');
-    assert.ok(zlmCalls.includes('addStreamProxy'), 'pull 源应重 addStreamProxy');
+    assert.ok(!cancelCalls.includes(`filler-${room.id}`), 'start 不停止 filler（垫片和推流共存，PGM 需它）');
+    assert.ok(zlmCalls.includes('addStreamProxy'), 'pull 源应重 addStreamProxy(_src)');
+    assert.equal(r.pgmActive, true, 'start 应启用 PGM 合成层');
+    assert.equal(r.pgmMap, 0, '主源在线 PGM 出推流');
     assert.equal(createCalls.length, 0);
   });
 
-  test('fallbackToFiller：断源兜底，fillerActive=true 且再次派发 filler', async () => {
+  test('fallbackToFiller：断源兜底切 PGM 到垫片(map=1)，filler 常驻不重派（FR-9.2 垫片和推流共存）', async () => {
     const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
     await rooms.ready(room.id);
     await rooms.start(room.id);
@@ -142,8 +150,8 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     await fallbackToFiller(room.id);
     const r = rooms.get(room.id);
     assert.equal(r.fillerActive, true);
-    assert.equal(dispatchCalls.length, 1);
-    assert.equal(dispatchCalls[0].type, 'filler');
+    assert.equal(r.pgmMap, 1, 'PGM 应切到垫片');
+    assert.equal(dispatchCalls.length, 0, 'filler 常驻不重派');
     assert.equal(r.fillerContainer, `filler-${room.id}`);
   });
 
@@ -157,19 +165,25 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     assert.ok(cancelCalls.includes(`tc-${room.id}`), '应暂停 tc-<id> 转码（cancelJobDispatch）');
   });
 
-  test('resumeFromFiller：主源恢复后停垫片、重启主源，fillerActive=false（FR-9.4）', async () => {
+  test('resumeFromFiller：主源恢复后 PGM 切回主源(map=0)，filler 常驻不停止（FR-9.4 垫片和推流共存）', async () => {
     const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
     await rooms.ready(room.id);
     await rooms.start(room.id);
     await fallbackToFiller(room.id);
-    assert.equal(rooms.get(room.id).fillerActive, true);
+    assert.equal(rooms.get(room.id).pgmMap, 1);
     cancelCalls.length = 0;
     zlmCalls.length = 0;
+    sendCmdCalls.length = 0;
     await resumeFromFiller(room.id);
     const r = rooms.get(room.id);
     assert.equal(r.fillerActive, false);
-    assert.ok(cancelCalls.includes(`filler-${room.id}`), '恢复应停垫片');
-    assert.ok(zlmCalls.includes('addStreamProxy'), '恢复应重启主源');
+    assert.equal(r.pgmMap, 0, 'PGM 应切回主源');
+    assert.ok(!cancelCalls.includes(`filler-${room.id}`), '恢复不应停 filler（垫片和推流共存）');
+    assert.equal(sendCmdCalls.length, 1, 'PGM 切回主源应经零重启 sendCommand');
+    assert.ok(sendCmdCalls[0].command.includes('@vsel -1 map 0'), '视频应切到主源(map 0)');
+    assert.ok(sendCmdCalls[0].command.includes('@asel -1 map 0'), '音频应切到主源(map 0)');
+    assert.ok(!zlmCalls.includes('addStreamProxy'), '零重启切流不应调 addStreamProxy');
+    assert.ok(!zlmCalls.includes('closeStreams'), '零重启切流不应调 closeStreams（不重启进程，不断流）');
   });
 
   test('fallbackToFiller 幂等：已在兜底则不改变状态', async () => {
@@ -194,7 +208,41 @@ describe('Story 3.1 垫片常驻自动兜底', () => {
     dispatchCalls.length = 0;
     await resumeFromFiller(room.id);
     assert.ok(dispatchCalls.some((c) => c.name === `tc-${room.id}` && c.type === 'transcode'), '恢复应重启转码 tc-<id>');
+    assert.equal(rooms.get(room.id).pgmMap, 0, 'PGM 应切回主源');
     assert.equal(rooms.get(room.id).fillerActive, false);
+  });
+
+  test('setPgmMap：零重启切流经 sendCommand，且切到已有 map 时幂等跳过', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    const id = room.id;
+    sendCmdCalls.length = 0;
+    zlmCalls.length = 0;
+    await setPgmMap(id, 1); // 切到垫片
+    assert.equal(rooms.get(id).pgmMap, 1, 'PGM 应切到垫片');
+    assert.equal(sendCmdCalls.length, 1, '应发一次 sendCommand');
+    assert.ok(sendCmdCalls[0].command.includes('@vsel -1 map 1'), '视频应切到垫片(map 1)');
+    assert.ok(sendCmdCalls[0].command.includes('@asel -1 map 1'), '音频应切到垫片(map 1)');
+    assert.ok(!zlmCalls.includes('addStreamProxy') && !zlmCalls.includes('closeStreams'), '零重启切流不应走代理桥重启');
+    // 已在 map=1，再次切到 1 应幂等跳过（不发命令、不重启）
+    const before = sendCmdCalls.length;
+    await setPgmMap(id, 1);
+    assert.equal(sendCmdCalls.length, before, '已在目标 map 应跳过、不发命令');
+  });
+
+  test('setPgmMap：sendCommand 失败时仅记录、不回退重启（避免黑屏断流）', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    await rooms.start(room.id);
+    const id = room.id;
+    __setDeps({ sendCommand: async () => { throw new Error('cmd boom'); } });
+    sendCmdCalls.length = 0;
+    zlmCalls.length = 0;
+    await setPgmMap(id, 1);
+    assert.equal(rooms.get(id).pgmMap, 0, '切流失败 pgmMap 不应变更');
+    assert.ok(!zlmCalls.includes('addStreamProxy') && !zlmCalls.includes('closeStreams'), '失败不回退重启');
+    injectFakes(); // 复位 sendCommand 桩，避免影响后续用例
   });
 });
 
@@ -295,13 +343,15 @@ describe('Story 3.3 内容级探针与去抖（FR-11 / AD-14）', () => {
     const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
     await rooms.ready(room.id);
     await rooms.start(room.id);
+    dispatchCalls.length = 0;
     __setDeps({ detectContent: async () => ({ blackout: true, silence: false, freeze: false, reasons: ['blackout(2.0s)'], durations: { black: 2.0, silence: 0, freeze: 0 } }) });
     const ok = await waitFor(() => rooms.get(room.id).fillerActive === true);
     assert.ok(ok, '内容持续黑场应触发兜底');
     const r = rooms.get(room.id);
     assert.ok(r.lastContentProbe, '应记录内容异常原因');
     assert.ok(r.lastContentProbe.causes.some((c) => c.startsWith('blackout')), '原因应含 blackout');
-    assert.ok(dispatchCalls.some((c) => c.type === 'filler'), '应派发垫片 job');
+    assert.equal(rooms.get(room.id).pgmMap, 1, 'PGM 应切到垫片');
+    assert.ok(!dispatchCalls.some((c) => c.type === 'filler'), 'filler 常驻不重派');
   });
 
   test('短抖动（单次异常后恢复）不误切（FR-11.3 去抖）', async () => {
@@ -394,7 +444,11 @@ describe('Story 4.1 web 自愈：重启恢复状态机并 adopt-aware 续播（F
     queryJobImpl = async () => 'running';
     await restoreRooms();
     assert.equal(dispatchCalls.length, 0, '在跑 job 不应重新派发');
-    assert.deepEqual(adoptCalls, [[`tc-${room.id}`, 'transcode']], '应 adopt 在跑转码 job');
+    assert.deepEqual(
+      adoptCalls.sort(),
+      [[`pgm-${room.id}`, 'pgm'], [`tc-${room.id}`, 'transcode']].sort(),
+      '应 adopt 在跑转码与 PGM job'
+    );
   });
 
   test('restoreRooms：ffmpeg 不在的转码 job 重新派发续播（FR-12.3）', async () => {
@@ -472,6 +526,7 @@ describe('Story 4.1 web 自愈：重启恢复状态机并 adopt-aware 续播（F
     const proxyArgs = [];
     const customZlm = {
       getMediaInfo: async () => ({ data: { online: true } }),
+      isMediaOnline: async (p) => { const s = (p && p.stream) || ''; if (!s.endsWith('_src') && !s.endsWith('_filler')) return { code: 0, online: false }; return { code: 0, online: true }; },
       addStreamProxy: async (...a) => { proxyArgs.push(a[0]); return { data: { key: 'k' } }; },
       delStreamProxy: async () => ({}),
       addFFmpegSource: async () => ({ data: { key: 'k' } }),
@@ -514,7 +569,7 @@ describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-
     const report = await reconcile();
     const after = zlmCalls.filter((c) => c === 'addStreamProxy').length;
     assert.ok(after > before, 'reconcile 应重挂缺失的拉流代理');
-    assert.ok(report.zlm.reattached.includes(`live/${room.stream}`), '报告应含被重挂的流');
+    assert.ok(report.zlm.reattached.includes(`live/${room.stream}_src`), '报告应含被重挂的主源流 _src');
     assert.equal(getReconcileReport(), report, 'getReconcileReport 应返回最近报告');
   });
 
@@ -774,5 +829,48 @@ describe('Story 5.1 多源 failover（FR-15 / A-2）', () => {
     fakeProbeResult = undefined;
     process.env.FILLER_FALLBACK_DEBOUNCE_MS = '3000';
     process.env.FAILOVER_REVERT_PROBE_MS = '15000';
+  });
+});
+
+describe('状态回退（逐步回退：live→ready / ready→pending）', () => {
+  test('rollbackToReady：live 回退到 ready，停播但重推垫片、保留配置与清理运行时', async () => {
+    const room = makeRoom({ source: { mode: 'pull', type: 'rtmp', url: 'rtmp://x/y' } });
+    await rooms.ready(room.id);
+    const live = await rooms.start(room.id);
+    assert.equal(live.status, 'live');
+    const r = await rooms.rollbackToReady(room.id);
+    assert.equal(r.status, 'ready');
+    // 重推垫片（若配置了 filler）
+    assert.equal(r.fillerContainer, `filler-${room.id}`);
+    assert.equal(r.liveStartedAt, null);
+    // 直播期运行时字段清理
+    assert.equal(r.source.proxyKey, null);
+    assert.equal(r.transcode ? r.transcode.active : false, false);
+    assert.deepEqual(r.forwardKeys, []);
+    // 配置保留
+    assert.ok(r.source && r.source.url === 'rtmp://x/y');
+    assert.ok(r.filler);
+  });
+
+  test('rollbackToReady：非 live 状态拒绝', async () => {
+    const room = makeRoom();
+    await rooms.ready(room.id);
+    await assert.rejects(() => rooms.rollbackToReady(room.id), /不能回退到就绪/);
+  });
+
+  test('rollbackToPending：ready 回退到 pending，停垫片但保留配置', async () => {
+    const room = makeRoom();
+    await rooms.ready(room.id);
+    const r = await rooms.rollbackToPending(room.id);
+    assert.equal(r.status, 'pending');
+    assert.equal(r.fillerContainer, null);
+    assert.equal(r.fillerActive, false);
+    // 配置仍保留（可重新准备）
+    assert.ok(r.filler);
+  });
+
+  test('rollbackToPending：非 ready 状态拒绝', async () => {
+    const room = makeRoom(); // 默认 pending
+    await assert.rejects(() => rooms.rollbackToPending(room.id), /不能回退到未开始/);
   });
 });

@@ -52,7 +52,7 @@ export const api = {
     list: (params: object = {}) => http.get('/audit', { params }),
     clear: (before?: string) => http.post('/audit/clear', { before }),
   },
-  urls: (a: string, s: string, t?: string) => http.get('/urls', { params: { app: a, stream: s, token: t } }),
+  urls: (a: string, s: string, t?: string, pgm?: boolean) => http.get('/urls', { params: { app: a, stream: s, token: t, ...(pgm ? { pgm: 'true' } : {}) } }),
   // 单流详情 + 拉流协议连通性检测（预览里 RTMP/RTSP/SRT 用其确认可用性）
   streamDetail: (app: string, stream: string) => http.get(`/streams/${app}/${stream}`),
   media: {
@@ -71,6 +71,9 @@ export const api = {
     start: (id: string) => http.post(`/rooms/${id}/start`),
     stop: (id: string) => http.post(`/rooms/${id}/stop`),
     reset: (id: string) => http.post(`/rooms/${id}/reset`),
+    rollbackReady: (id: string) => http.post(`/rooms/${id}/rollback-ready`),
+    rollbackPending: (id: string) => http.post(`/rooms/${id}/rollback-pending`),
+    setPgmLock: (id: string, lock: 'auto' | 'filler' | 'src') => http.post(`/rooms/${id}/pgm-lock`, { lock }),
     checkSource: (url: string) => http.post('/source/check', { url }),
     checkPush: (id: string) => http.post(`/rooms/${id}/source/check`),
     toggleFeature: (id: string, feature: string, enabled: boolean) => http.post(`/rooms/${id}/features/${feature}`, { enabled }),

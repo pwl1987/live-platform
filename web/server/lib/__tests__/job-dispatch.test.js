@@ -33,7 +33,8 @@ test('dispatchJob 默认 cpu/mem 配额（FR-8.3）', async () => {
   try {
     await dispatchJob({ type: 'fake-live', name: 'q1', cmd: ['-i', 'a'] });
     assert.equal(captured.cpuLimit, 1);
-    assert.equal(captured.memLimit, '512m');
+    // 默认 2g：libx264 等重编码初始化需 >512m 地址空间，过低会致编码器打不开（PGM 无信号根因）
+    assert.equal(captured.memLimit, '2g');
   } finally {
     __resetDeps();
   }

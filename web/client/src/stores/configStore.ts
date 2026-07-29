@@ -13,7 +13,8 @@ interface ConfigState {
   loadConfig: () => Promise<void>;
   setPlayBaseUrl: (u: string) => void;
   // 解析 RTMP 推流地址：rtmp://{rtmpPushHost}:{rtmpPort}/{app}/{stream}
-  resolvePushUrl: (opts: { app?: string; stream?: string }) => string;
+  // pgm=true 时流名追加 _src（PGM 主源推流地址，对外 PGM 输出仍是 <stream>）
+  resolvePushUrl: (opts: { app?: string; stream?: string; pgm?: boolean }) => string;
 }
 
 // 播放/推流地址统一收口（AD-17-P1 / Story 4.1）：所有页面不再硬编码 ZLM 端口，
@@ -58,9 +59,10 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     }
   },
   setPlayBaseUrl: (playBaseUrl) => set({ playBaseUrl }),
-  resolvePushUrl: ({ app = 'live', stream }) => {
+  resolvePushUrl: ({ app = 'live', stream, pgm }) => {
     const { rtmpPushHost, rtmpPort } = get();
-    return `rtmp://${rtmpPushHost}:${rtmpPort}/${app}/${stream}`;
+    const target = pgm ? `${stream}_src` : stream;
+    return `rtmp://${rtmpPushHost}:${rtmpPort}/${app}/${target}`;
   },
 }));
 

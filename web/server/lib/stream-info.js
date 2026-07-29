@@ -20,13 +20,16 @@ export async function getStreamDetail(app = 'live', stream) {
   }
   const online = list.some((s) => (s.aliveSecond || 0) > 0);
   const schemas = [...new Set(list.map((s) => s.schema).filter(Boolean))];
-  // 取首个存活的 schema 拉逐轨详情（没有则取任意一个，便于给出编码信息）
+  // 取首个存活的 schema（没有则取任意一个，便于给出编码信息）
   const pick = list.find((s) => (s.aliveSecond || 0) > 0) || list[0];
-  let info = null;
-  if (pick) {
+  // getMediaList 的条目多数版本已自带 tracks（含 codec/fps/分辨率/采样率），直接复用，省一次 API。
+  // 仅当条目不含 tracks 时回退 getMediaInfo；getMediaInfo 返回扁平 body（tracks 在顶层，无 data 包裹）
+  // 也兼容部分版本用 data 包裹的情况。
+  let info = pick || null;
+  if (pick && (!pick.tracks || pick.tracks.length === 0)) {
     try {
       const ri = await zlm.getMediaInfo({ schema: pick.schema, vhost: VHOST, app, stream });
-      if (ri && ri.code === 0) info = ri.data;
+      if (ri && ri.code === 0) info = (ri.data && Object.keys(ri.data).length) ? ri.data : ri;
     } catch {
       /* 拉详情失败不致命，online/schemas 仍可用 */
     }

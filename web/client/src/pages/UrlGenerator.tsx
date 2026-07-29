@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Card, Form, Input, Button, Typography, App, Tag, Tabs, Space } from 'antd';
 import { CopyOutlined, LinkOutlined, ExportOutlined, ImportOutlined, GlobalOutlined, HomeOutlined, VideoCameraOutlined, ApiOutlined, ThunderboltOutlined, MobileOutlined } from '@ant-design/icons';
 import api from '../api';
+import { copyText } from '../utils/clipboard';
 
 // 推拉流地址分组（异构，字段随协议动态出现）
 interface UrlGroup {
@@ -30,6 +31,7 @@ interface UrlRowProps {
   label: string;
   url: string;
   color: string;
+  note?: string;
 }
 
 export default function UrlGenerator() {
@@ -40,17 +42,36 @@ export default function UrlGenerator() {
   const [urls, setUrls] = useState<GenUrls | null>(null);
   const [tab, setTab] = useState<'public' | 'internal'>('public');
 
-  const gen = async () => { setUrls((await api.urls(app, stream, token || undefined)).data); message.success('已生成'); };
-  const copy = (text: string) => { navigator.clipboard.writeText(text); message.success('已复制到剪贴板'); };
+  const gen = async () => { setUrls((await api.urls(app, stream, token || undefined, true)).data); message.success('已生成'); };
+  const copy = (text: string) => { if (copyText(text)) message.success('已复制到剪贴板'); };
   const str = (x: string | undefined): string => x ?? '';
 
-  const UrlRow = ({ icon, label, url, color }: UrlRowProps) => (
-    <div style={{ display: 'flex', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--lp-card-border)' }}>
-      <Tag color={color} style={{ width: 90, textAlign: 'center', marginRight: 12 }}>{icon} {label}</Tag>
-      <code style={{ flex: 1, fontSize: 13, color: 'var(--lp-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</code>
-      <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(url)} />
+  const UrlRow = ({ icon, label, url, color, note }: UrlRowProps) => (
+    <div style={{ padding: '10px 0', borderBottom: '1px solid var(--lp-card-border)' }}>
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <Tag color={color} style={{ width: 90, textAlign: 'center', marginRight: 12 }}>{icon} {label}</Tag>
+        <code style={{ flex: 1, fontSize: 13, color: 'var(--lp-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</code>
+        <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => copy(url)} />
+      </div>
+      {note && <div style={{ fontSize: 11, color: 'var(--lp-text-dim)', marginLeft: 102, marginTop: 2 }}>{note}</div>}
     </div>
   );
+
+  // 用途说明：PGM 合成模式——内容源推流到主源 _src，对外拉流为 PGM 成品 live/<stream>
+  const PUSH_NOTE: Record<string, string> = {
+    rtmp: '内容源推流到主源 _src（与垫片流分离，经 PGM 合成后对外输出）。RTMP 推到 live/<stream>_src，拉流看 live/<stream>（PGM 成品）',
+    rtsp: '内容源推流到主源 _src。RTSP 推到 live/<stream>_src，拉流看 live/<stream>（PGM 成品）',
+    webrtc: 'WebRTC 推流（WHIP）到主源 _src，浏览器或采集端推',
+    srt: 'SRT 推流（m=publish）到主源 _src，OBS/ffmpeg 用',
+  };
+  const PULL_NOTE: Record<string, string> = {
+    rtmp: 'VLC/播放器拉流用',
+    rtsp: 'VLC/播放器拉流用',
+    'http-flv': '浏览器以 HTTP-FLV 播放',
+    hls: '浏览器以 HLS（.m3u8）播放',
+    webrtc: 'WebRTC 拉流（WHEP），浏览器可播',
+    srt: 'SRT 拉流（m=request），VLC/ffplay 用',
+  };
 
   // 根据 tab 选择数据
   const section = urls && (urls[tab] || urls); // 老格式兼容
@@ -98,17 +119,21 @@ export default function UrlGenerator() {
             </Card>
           )}
 
-          <Card className="lp-content-card" title={<><ExportOutlined style={{ color: 'var(--lp-primary)' }} /> 推流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small" style={{ marginBottom: 16 }}>
-            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={str(publishUrls.rtmp)} color="blue" />
-            <UrlRow icon={<ApiOutlined />} label="RTSP" url={str(publishUrls.rtsp)} color="cyan" />
-            <UrlRow icon={<GlobalOutlined />} label="SRT" url={str(publishUrls.srt)} color="geekblue" />
+          <Card className="lp-content-card" title={<><ExportOutlined style={{ color: 'var(--lp-primary)' }} /> 推流地址（PGM 主源 _src）{sectionIp ? ` (${sectionIp})` : ''}</>} size="small" style={{ marginBottom: 16 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 4 }}>
+              PGM 合成模式：内容源推流到主源 <b>{stream}_src</b>（与垫片 _filler 分离）；对外拉流为 PGM 合成输出 <b>{stream}</b>（预直播出垫片、直播出推流）。
+            </Typography.Text>
+            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={str(publishUrls.rtmp)} color="blue" note={PUSH_NOTE.rtmp} />
+            <UrlRow icon={<ApiOutlined />} label="RTSP" url={str(publishUrls.rtsp)} color="cyan" note={PUSH_NOTE.rtsp} />
+            <UrlRow icon={<GlobalOutlined />} label="WebRTC" url={str(publishUrls.webrtc)} color="purple" note={PUSH_NOTE.webrtc} />
+            <UrlRow icon={<GlobalOutlined />} label="SRT" url={str(publishUrls.srt)} color="geekblue" note={PUSH_NOTE.srt} />
           </Card>
           <Card className="lp-content-card" title={<><ImportOutlined style={{ color: 'var(--lp-success)' }} /> 拉流地址{sectionIp ? ` (${sectionIp})` : ''}</>} size="small">
-            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={str(playUrls.rtmp)} color="green" />
-            <UrlRow icon={<ThunderboltOutlined />} label="HTTP-FLV" url={str(playUrls['http-flv'])} color="lime" />
-            <UrlRow icon={<MobileOutlined />} label="HLS" url={str(playUrls.hls)} color="gold" />
-            <UrlRow icon={<GlobalOutlined />} label="WebRTC" url={str(playUrls.webrtc)} color="purple" />
-            <UrlRow icon={<GlobalOutlined />} label="SRT" url={str(playUrls.srt)} color="geekblue" />
+            <UrlRow icon={<VideoCameraOutlined />} label="RTMP" url={str(playUrls.rtmp)} color="green" note={PULL_NOTE.rtmp} />
+            <UrlRow icon={<ThunderboltOutlined />} label="HTTP-FLV" url={str(playUrls['http-flv'])} color="lime" note={PULL_NOTE['http-flv']} />
+            <UrlRow icon={<MobileOutlined />} label="HLS" url={str(playUrls.hls)} color="gold" note={PULL_NOTE.hls} />
+            <UrlRow icon={<GlobalOutlined />} label="WebRTC" url={str(playUrls.webrtc)} color="purple" note={PULL_NOTE.webrtc} />
+            <UrlRow icon={<GlobalOutlined />} label="SRT" url={str(playUrls.srt)} color="geekblue" note={PULL_NOTE.srt} />
           </Card>
         </>
       )}

@@ -46,6 +46,7 @@ export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, s
       fail(new Error(`submitJob 超时（>${submitTimeoutMs}ms 未收到 running/done）: ${id}`));
     }, submitTimeoutMs);
     let attempt = 0;
+    let runningConfirmTimer = null; // running 后确认窗口定时器（捕获常驻 job 推流阶段被拒的 error）
     const connect = () => {
       const socket = net.connect(sock);
       socket.setEncoding('utf8');
@@ -64,16 +65,25 @@ export function submitJob({ id, type, cmd, env, timeoutMs, cpuLimit, memLimit, s
             continue;
           }
           events.push(msg);
-          // 常驻 job（如 filler 用 -stream_loop -1）永不结束：收到 running（进程已拉起并出帧）即视为派发成功，
-          // 立即放行，避免上层 dispatchJob/startFiller 永久挂起。
-          if (msg.status === 'running') {
+          // 终态（一次性 job：done/error）立即结算。
+          if (msg.status === 'done' || msg.status === 'error') {
             socket.destroy();
             finish(msg);
             return;
           }
-          if (msg.status === 'done' || msg.status === 'error') {
-            socket.destroy();
-            finish(msg);
+          // 常驻 job（filler/PGM/转码…）拉起即视为成功，但 ffmpeg 推流阶段若被 ZLM 拒绝
+          // （如 Already publishing，旧实例尚未释放发布槽）会在 running 之后退出并回报 error；
+          // 原逻辑在 running 即断开，永远收不到该 error，导致调用方误判派发成功（PGM 死循环根因之一）。
+          // 故进入“确认窗口”：窗口内若收到终态 error/done 则如实返回，窗口到期才确认 running。
+          if (msg.status === 'running') {
+            if (!runningConfirmTimer) {
+              const confirmMs = Number(process.env.FFMPEG_RUNNING_CONFIRM_MS || 2500);
+              runningConfirmTimer = setTimeout(() => {
+                runningConfirmTimer = null;
+                socket.destroy();
+                finish(msg);
+              }, confirmMs);
+            }
           }
         }
       });
@@ -143,6 +153,40 @@ export function cancelJob({ id, sock = DEFAULT_SOCK, retries = 0 } = {}) {
             `无法连接 ffmpeg 服务 socket (${sock}): ${e.code || e.message}（已禁用 raw docker.sock 回退）`,
           ),
         );
+      });
+    };
+    connect();
+  });
+}
+
+// 向运行中的 ffmpeg 进程发送 filter 命令（如 "@vsel -1 map 1"，四段：target time command arg），
+// 实现运行时无重启切换。target 用标签引用 @vsel/@asel，time 用 -1 表示立即生效。
+// 返回 { id, status: 'ok' } 或 { error }
+export function sendCommand({ id, command, sock = DEFAULT_SOCK, retries = 0, timeoutMs = 3000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let attempt = 0;
+    let settled = false;
+    const connect = () => {
+      const socket = net.createConnection(sock, () => {
+        socket.write(
+          JSON.stringify({ type: 'command', id, command }) + '\n',
+        );
+      });
+      const t = setTimeout(() => {
+        if (!settled) { settled = true; socket.destroy(); reject(new Error(`sendCommand 超时 (${timeoutMs}ms)`)); }
+      }, timeoutMs);
+      socket.on('data', (data) => {
+        if (settled) return;
+        try {
+          const msg = JSON.parse(data.toString().trim());
+          if (msg.status === 'ok') { settled = true; clearTimeout(t); socket.destroy(); resolve(msg); }
+          else if (msg.status === 'error') { settled = true; clearTimeout(t); socket.destroy(); reject(new Error(msg.error)); }
+        } catch { /* 忽略非 JSON 行 */ }
+      });
+      socket.on('error', (e) => {
+        if (settled) return;
+        if (attempt < retries) { attempt += 1; setTimeout(connect, 200); return; }
+        settled = true; clearTimeout(t); reject(new Error(`sendCommand 连接失败: ${e.code || e.message}`));
       });
     };
     connect();

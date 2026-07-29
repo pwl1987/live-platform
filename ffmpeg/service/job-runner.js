@@ -3,7 +3,8 @@
 // per-job 资源配额（FR-8）：CPU 用 cpulimit 做用户态 % 上限，内存用 prlimit --as 做地址空间上限；
 // 二进制缺失或无法解析时优雅降级（仅 -threads），保证 S0 可用性与 2.3 行为一致。
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
+import path from 'node:path';
 
 const DEFAULT_CPU_LIMIT = parseFloat(process.env.FFMPEG_CPU_LIMIT) || 1;
 const CPULIMIT_BIN = process.env.CPULIMIT_BIN || '/usr/bin/cpulimit';
@@ -25,6 +26,8 @@ export function parseMemoryToBytes(memLimit) {
 // cpuLimit 传入时 -threads 跟随实际配额，保证与 cpulimit 的核数上限一致（FR-8.1 与 cpulimit 同源）。
 export function buildFfmpegArgs(cmd, cpuLimit) {
   const args = Array.isArray(cmd) ? [...cmd] : String(cmd).split(' ').filter(Boolean);
+  // pgm-wrapper 是独立包装脚本，不适用 ffmpeg 的 -threads 等参数处理
+  if (args[0] && args[0].includes('pgm-wrapper')) return args;
   if (!args.includes('-threads')) {
     const threads = cpuLimit != null && Number.isFinite(cpuLimit) && cpuLimit > 0
       ? Math.max(1, Math.round(cpuLimit))
@@ -70,9 +73,31 @@ export function runJob(job, hooks = {}) {
   // 带配额前缀时，cpulimit/prlimit 链式转发到 ffmpeg：prlimit 的 `--` 之后必须是 ffmpeg 可执行文件，
   // 不能是 ffmpeg 的参数（如 -threads）。故前缀后显式插入 FFMPEG_BIN，再接 ffmpeg 参数（含 -threads）。
   // 旧实现漏插 FFMPEG_BIN，导致 prlimit 把 -threads 当成待执行程序而立即失败（defunct），ffmpeg 永不运行。
-  const command = prefix.length ? prefix[0] : FFMPEG_BIN;
-  const fullArgs = prefix.length ? [...prefix.slice(1), FFMPEG_BIN, ...args] : args;
+  // pgm-wrapper 是独立包装脚本，直接作为命令执行，不经过 ffmpeg 二进制。
+  // 有配额前缀时 (prlimit --as=... --)，wrapper 名跟在 -- 之后，再接其参数。
+  const isWrapper = args[0] && args[0].includes('pgm-wrapper');
+  const command = isWrapper
+    ? (prefix.length ? prefix[0] : args[0])
+    : (prefix.length ? prefix[0] : FFMPEG_BIN);
+  const fullArgs = isWrapper
+    ? [...prefix, ...args]
+    : (prefix.length ? [...prefix.slice(1), FFMPEG_BIN, ...args] : args);
   const childEnv = { ...process.env, ...env, LP_JOB_ID: String(id), LP_JOB_MARKER: 'live-platform', LP_JOB_TYPE: jobType || env.LP_JOB_TYPE || 'unknown' };
+
+  // 诊断日志（可观测性）：仅当显式设置 FFMPEG_JOB_LOG_DIR 时，将子进程 stdout/stderr 完整落盘到
+  // 该目录的 <id>.log，并把含关键错误关键字的行同时打印到服务 stderr（docker logs 可见）。
+  // 默认关闭，对单测/生产现状零影响；目录创建失败则静默禁用，绝不抛错中断 job。
+  const JOB_LOG_DIR = process.env.FFMPEG_JOB_LOG_DIR;
+  let jobLogStream = null;
+  if (JOB_LOG_DIR) {
+    try {
+      fs.mkdirSync(JOB_LOG_DIR, { recursive: true });
+      jobLogStream = fs.createWriteStream(path.join(JOB_LOG_DIR, `${id}.log`), { flags: 'a' });
+    } catch {
+      jobLogStream = null;
+    }
+  }
+  const JOB_ERR_RE = /error|invalid|unable|failed|denied|refused|no such|conversion failed|could not|input/i;
 
   return new Promise((resolve) => {
     let stdout = '';
@@ -81,6 +106,7 @@ export function runJob(job, hooks = {}) {
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      if (jobLogStream) { try { jobLogStream.end(); } catch { /* ignore */ } }
       resolve({ id, stdout, stderr, ...result });
     };
 
@@ -88,14 +114,22 @@ export function runJob(job, hooks = {}) {
       env: childEnv,
       // spawn 的 timeout 选项会在超时时向子进程发 SIGTERM 并触发 close(signal)
       timeout: timeoutMs && timeoutMs > 0 ? timeoutMs : undefined,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'], // 标准输入 pipe，支持 sendcmd
     });
     hooks.onSpawn?.(child.pid);
+    // 暴露子进程引用，供外部发 filter 命令
+    if (hooks.registerCmd) hooks.registerCmd(id, child);
 
     const onData = (stream, chunk) => {
       const text = chunk.toString();
       if (stream === 'stdout') stdout += text;
       else stderr += text;
+      if (jobLogStream) {
+        try { jobLogStream.write(`[${new Date().toISOString()}] [${stream}] ${text}`); } catch { /* ignore */ }
+        if (stream === 'stderr' && JOB_ERR_RE.test(text)) {
+          console.error(`[ffmpeg-job ${id}] ${text.trim()}`);
+        }
+      }
       hooks.emit?.({ id, status: 'running', log: text });
     };
     child.stdout.on('data', (c) => onData('stdout', c));

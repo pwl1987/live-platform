@@ -36,6 +36,17 @@ router.post('/rooms/:id/ready', async (req, res) => { try { res.json(await rooms
 router.post('/rooms/:id/start', async (req, res) => { try { res.json(await rooms.start(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/stop', async (req, res) => { try { res.json(await rooms.stop(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
 router.post('/rooms/:id/reset', async (req, res) => { try { res.json(await rooms.reset(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
+// 状态回退（逐步）：live→ready（停播保留配置与垫片）/ ready→pending（清垫片回到未开始）
+router.post('/rooms/:id/rollback-ready', async (req, res) => { try { res.json(await rooms.rollbackToReady(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
+router.post('/rooms/:id/rollback-pending', async (req, res) => { try { res.json(await rooms.rollbackToPending(req.params.id)); } catch (e) { res.status(400).json({ error: e.message }); } });
+
+// 预直播/直播信号锁定（auto/filler/src）：手动覆盖 PGM 自动切源（选主源仍属 ready 预直播）
+router.post('/rooms/:id/pgm-lock', async (req, res) => {
+  try {
+    const lock = req.body && req.body.lock;
+    res.json(await rooms.setPgmLock(req.params.id, lock));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 
 // 内容源推流检测（FR：推流模式一键检测）：检查 ZLM 是否正在接收本房间流名的推流
 // 返回 online + 逐轨编码/帧率/码率；未在线给出排查提示（不抛错，前端自行展示状态）。
@@ -43,7 +54,9 @@ router.post('/rooms/:id/source/check', async (req, res) => {
   const room = rooms.get(req.params.id);
   if (!room) return res.status(404).json({ error: '房间不存在' });
   try {
-    const d = await getStreamDetail(room.app || 'live', room.stream);
+    // PGM 模式下内容源推流到 live/<stream>_src，需检测该流名而非对外 PGM 输出 live/<stream>
+    const stream = room.filler ? `${room.stream}_src` : room.stream;
+    const d = await getStreamDetail(room.app || 'live', stream);
     if (d.online) {
       return res.json({ online: true, ...d });
     }
@@ -252,7 +265,7 @@ router.post('/rooms/:id/switcher/start', async (req, res) => {
     if (!room) return res.status(404).json({ error: '房间不存在' });
     const { mainUrl, backupUrl, slateText, autoFailover } = req.body || {};
     const result = await rooms.startSwitcher(req.params.id, {
-      mainUrl: mainUrl || `rtmp://zlm:1935/live/${room.stream}`,
+      mainUrl: mainUrl || `rtmp://zlm:1935/live/${room.filler ? `${room.stream}_src` : room.stream}`,
       backupUrl, slateText, autoFailover: autoFailover !== false,
     });
     res.json(result);

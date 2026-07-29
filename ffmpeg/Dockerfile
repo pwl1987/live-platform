@@ -27,6 +27,10 @@ RUN if ! command -v node >/dev/null 2>&1; then \
 # 命名卷首次挂载会从镜像复制该目录权限，确保 uid 1000 可写入 socket（详见 FR-16 / NFR-SEC-01）。
 RUN mkdir -p /run/ffmpeg && chmod 0777 /run/ffmpeg
 
+# PGM 零断流切换包装脚本（替换直调 ffmpeg 的切播任务）
+COPY pgm-wrapper.sh /usr/local/bin/pgm-wrapper.sh
+RUN chmod 0755 /usr/local/bin/pgm-wrapper.sh
+
 # 拷贝 ffmpeg-as-a-Service 应用（compose 的 ffmpeg 服务以 entrypoint 覆盖运行它）
 COPY service/ /app/service/
 # 修正 service/ 权限：源文件在宿主机可能为 660（group ubuntu 私有），COPY 后 owner 变 root 且

@@ -93,34 +93,73 @@ export async function getStreamStats() {
       }
     }));
 
-    const streams = raw.map((s) => {
+    // 按 app/stream 分组：ZLM getMediaList 每条是单 schema 副本，按需协议(WebRTC/SRT)默认不在列表
+    const byStream = new Map();
+    for (const s of raw) {
       const k = `${s.app || 'live'}/${s.stream}`;
+      if (!byStream.has(k)) byStream.set(k, []);
+      byStream.get(k).push(s);
+    }
+
+    const streams = [];
+    // 按需拉流协议：ZLM 默认不生成 schema 条目，但地址始终可用，这里派生出拉流地址行
+    const DERIVED_SCHEMAS = ['srt', 'webrtc'];
+    for (const [k, items] of byStream) {
+      const sample = items[0];
+      const app = sample.app || 'live';
+      const stream = sample.stream;
       const d = detailCache.get(k) || {};
       let pull = {};
-      try { pull = generateUrls(s.app || 'live', s.stream).play; } catch { pull = {}; }
-      return {
-        app: s.app,
-        stream: s.stream,
-        schema: s.schema,
-        readerCount: s.readerCount,
-        totalReaderCount: s.totalReaderCount,
-        originType: s.originType,
-        bytesSpeed: s.bytesSpeed,  // 码率 bytes/s（总）
-        // 逐流 enrich：编码/帧率/分辨率/在线协议/拉流地址
-        online: d.online ?? null,
-        schemas: d.schemas ?? null,
-        videoCodec: d.videoCodec ?? null,
-        audioCodec: d.audioCodec ?? null,
-        fps: d.fps ?? null,
-        width: d.width ?? null,
-        height: d.height ?? null,
-        audioSampleRate: d.audioSampleRate ?? null,
-        audioChannels: d.audioChannels ?? null,
-        videoBitrate: d.videoBitrate ?? null,
-        audioBitrate: d.audioBitrate ?? null,
-        pull,
-      };
-    });
+      try { pull = generateUrls(app, stream).play; } catch { pull = {}; }
+      const baseBytesSpeed = sample.bytesSpeed ?? 0;  // 源流码率，派生行展示用
+      const existing = new Set(items.map((s) => s.schema));
+
+      for (const s of items) {
+        streams.push({
+          app, stream, schema: s.schema,
+          readerCount: s.readerCount,
+          totalReaderCount: s.totalReaderCount,
+          originType: s.originType,
+          bytesSpeed: s.bytesSpeed,  // 码率 bytes/s（该协议视图实时）
+          online: d.online ?? null,
+          schemas: d.schemas ?? null,
+          videoCodec: d.videoCodec ?? null,
+          audioCodec: d.audioCodec ?? null,
+          fps: d.fps ?? null,
+          width: d.width ?? null,
+          height: d.height ?? null,
+          audioSampleRate: d.audioSampleRate ?? null,
+          audioChannels: d.audioChannels ?? null,
+          videoBitrate: d.videoBitrate ?? null,
+          audioBitrate: d.audioBitrate ?? null,
+          pull,
+        });
+      }
+      // 注入 WebRTC / SRT 拉流地址行（derived=true，带宽统计时跳过以免重复计入）
+      for (const sch of DERIVED_SCHEMAS) {
+        if (existing.has(sch)) continue;
+        streams.push({
+          app, stream, schema: sch,
+          readerCount: 0,
+          totalReaderCount: 0,
+          originType: sample.originType,
+          bytesSpeed: baseBytesSpeed,
+          online: d.online ?? null,
+          schemas: d.schemas ?? null,
+          videoCodec: d.videoCodec ?? null,
+          audioCodec: d.audioCodec ?? null,
+          fps: d.fps ?? null,
+          width: d.width ?? null,
+          height: d.height ?? null,
+          audioSampleRate: d.audioSampleRate ?? null,
+          audioChannels: d.audioChannels ?? null,
+          videoBitrate: d.videoBitrate ?? null,
+          audioBitrate: d.audioBitrate ?? null,
+          pull,
+          derived: true,
+        });
+      }
+    }
     return {
       totalStreams: streams.length,
       streams,

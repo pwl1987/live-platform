@@ -59,7 +59,10 @@ export let dispatchJob = ({ type, name, cmd, env = [], timeoutMs, cpuLimit, memL
   // 去重：同名 job 正在派发在途，直接复用已有 promise（并发派发只产生一个 ffmpeg 进程）
   if (inflight.has(jobId)) return inflight.get(jobId);
   const cpu = cpuLimit ?? Number(process.env.FFMPEG_CPU_LIMIT || 1);
-  const mem = memLimit ?? (process.env.FFMPEG_MEM_LIMIT || '512m');
+  // 默认 2g 地址空间上限：libx264 等重编码在初始化时需 >512m 地址空间，过低会触发
+  // “Error while opening encoder”使 ffmpeg 立即退出，导致 PGM/转码等重编码 job 永不发布
+  // （PGM 无信号根因）。2g 与 lp-ffmpeg 容器 memory:2G 上限对齐，仅作 AS 软上限，不影响常驻占用。
+  const mem = memLimit ?? (process.env.FFMPEG_MEM_LIMIT || '2g');
   const envObj = envArrayToObj(env);
   envObj.LP_JOB_TYPE = type || 'unknown';
   const promise = (async () => {

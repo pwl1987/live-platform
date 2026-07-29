@@ -26,6 +26,10 @@ services:
       - HOST_RECORD_PATH=${HOST_RECORD_PATH:-/home/ubuntu/live-platform/data/record}
       - HOST_CONFIG_PATH=${HOST_CONFIG_PATH:-/home/ubuntu/live-platform/config}
       - FFMPEG_CPU_LIMIT=2
+      # 诊断日志：将各 ffmpeg job 的 stdout/stderr 完整落盘到 /record/ffmpeg-jobs/<id>.log，
+      # 关键错误行同时进容器日志（docker logs lp-ffmpeg）。用于定位常驻 job（filler/pgm 等）
+      # 推流失败根因；默认不设则关闭，对生产零影响。
+      - FFMPEG_JOB_LOG_DIR=/record/ffmpeg-jobs
     # ===== 2-2 资源限额（NFR-RES-01）：ffmpeg 服务整体限制 =====
     # 注意：cpus 上限须 <= CI runner 可用核数（GitHub 托管 runner 为 2 核），超出会被 Docker 拒绝启动；
     # 与 web/zlm 服务的 2.0 保持一致，避免 e2e 门禁在 2 核 runner 上启动失败。
@@ -59,7 +63,9 @@ services:
       - "1935:1935" # RTMP
       - "${ZLM_HTTP_PORT}:80" # HTTP (HLS/FLV/API)  宿主8092 -> 容器80
       - "${ZLM_RTSP_PORT}:554" # RTSP 宿主8554 -> 容器554
-      - "${ZLM_WEBRTC_PORT}:8000/udp" # WebRTC
+      - "${ZLM_WEBRTC_PORT}:8000/udp" # WebRTC 媒体 UDP
+      - "${ZLM_WEBRTC_PORT}:8000/tcp" # WebRTC 媒体 TCP 回退（tcpPort=8000，UDP 不通时启用）
+      - "3478:3478/udp" # WebRTC TURN/STUN（enableTurn=1，NAT 穿透中继）
       - "${ZLM_SRT_PORT}:10080/udp" # SRT
       - "30000-30050:30000-30050/udp" # RTP 收流段（GB28181预留）
     volumes:
@@ -71,6 +77,8 @@ services:
       - ./media:/opt/media/www/media:ro
     environment:
       - MODE=standalone
+      # WebRTC ICE 对外可见 IP：与访问地址(SERVER_IP)一致，避免硬编码公网导致内网客户端无法直连
+      - EXTERN_IP=${SERVER_IP}
     # ===== 2-1 容器资源限额（NFR-RES-01）：zlm 流媒体内核限制，避免吃满宿主 =====
     deploy:
       resources:
@@ -104,6 +112,9 @@ services:
     environment:
       - NODE_ENV=production
       - ZLM_HOST=zlm
+      # ffmpeg 服务 per-job 地址空间上限（NFR-RES-01）：默认 2g 与 lp-ffmpeg 容器 memory:2G 对齐；
+      # 过低（如 512m）会导致 libx264 重编码初始化失败（Error while opening encoder），PGM/转码无信号。
+      - FFMPEG_MEM_LIMIT=2g
       - ZLM_API_PORT=80
       - SERVER_IP=${SERVER_IP}
       - WEB_PASSWORD=${WEB_PASSWORD}

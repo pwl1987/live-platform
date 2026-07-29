@@ -77,9 +77,11 @@ test('parseMemoryToBytes 解析各单位与非法输入', () => {
   assert.equal(parseMemoryToBytes(''), null);
 });
 
-test('buildQuotaPrefix：cpuLimit 经 cpulimit 包装（pct=核数*100）', () => {
+test('buildQuotaPrefix：cpuLimit 不再经 cpulimit 包装（已移除，仅 memLimit 经 prlimit）', () => {
+  // cpulimit 会对 ffmpeg 子进程反复发 SIGSTOP/SIGCONT 导致 RTMP 推流握手卡死，已于 FR-8 重构中移除；
+  // 故 cpuLimit 不再影响前缀，仅 memLimit + 存在的 prlimitBin 才会生成 prlimit 包装。
   const p = buildQuotaPrefix({ cpuLimit: 2, cpulimitBin: STUB_BIN, prlimitBin: '/nonexistent-pr' });
-  assert.deepEqual(p, [STUB_BIN, '-l', '200', '--']);
+  assert.deepEqual(p, []);
 });
 
 test('buildQuotaPrefix：memLimit 经 prlimit --as 包装（字节）', () => {
