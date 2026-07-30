@@ -124,3 +124,76 @@ test('probeNativeMultiSource 连通时返回当前能力标志（默认 false �
     assert.equal(r, false);
   } finally { mock.reset(); }
 });
+
+// ============ 补充覆盖：缺失分支 ============
+test('get() 遇 ZLM code!=0 抛出带 zlmCode 的错误', async () => {
+  mock.method(axios, 'get', async () => ({ data: { code: 13, msg: '无效的Secret' } }));
+  try {
+    await assert.rejects(
+      () => zlm.getServerConfig(),
+      (err) => err.zlmCode === 13,
+    );
+  } finally { mock.reset(); }
+});
+
+test('addStreamPusherProxy 注入默认 vhost/app/retry_count', async () => {
+  let got = null;
+  mock.method(axios, 'get', async (_u, opts) => { got = opts.params; return { data: { code: 0, data: {} } }; });
+  try {
+    await zlm.addStreamPusherProxy({ url: 'rtmp://x', stream: 's' });
+    assert.equal(got.vhost, '__defaultVhost__');
+    assert.equal(got.app, 'live');
+    assert.equal(got.retry_count, -1);
+  } finally { mock.reset(); }
+});
+
+test('reloadSecret 读取失败时返回 read-failed', async () => {
+  mock.method(fs, 'readFileSync', () => 'no_secret_here=1\n');
+  try {
+    const r = await zlm.reloadSecret();
+    assert.equal(r.reloaded, false);
+    assert.equal(r.reason, 'read-failed');
+  } finally { mock.reset(); }
+});
+
+test('healthCheck 连通返回 ok:true', async () => {
+  mock.method(axios, 'get', async () => ({ data: { code: 0, data: {} } }));
+  try {
+    const r = await zlm.healthCheck();
+    assert.equal(r.ok, true);
+  } finally { mock.reset(); }
+});
+
+test('healthCheck 异常返回 ok:false 带 error', async () => {
+  mock.method(axios, 'get', async () => { throw new Error('ECONNREFUSED'); });
+  try {
+    const r = await zlm.healthCheck();
+    assert.equal(r.ok, false);
+    assert.ok(r.error);
+  } finally { mock.reset(); }
+});
+
+test('各类封装函数冒烟（code:0 不抛）', async () => {
+  mock.method(axios, 'get', async () => ({ data: { code: 0, data: {} } }));
+  try {
+    await zlm.getMediaList({});
+    await zlm.getMediaInfo({ stream: 's' });
+    await zlm.isMediaOnline({ stream: 's' });
+    await zlm.getMediaPlayerList({ stream: 's' });
+    await zlm.getAllSession();
+    await zlm.closeStreams({ stream: 's' });
+    await zlm.kickSession('id1');
+    await zlm.delStreamProxy({ key: 'k' });
+    await zlm.addFFmpegSource({ url: 'rtmp://x' });
+    await zlm.delFFmpegSource({ key: 'k' });
+    await zlm.delStreamPusherProxy({ key: 'k' });
+    await zlm.startRecord({ stream: 's' });
+    await zlm.stopRecord({ stream: 's' });
+    await zlm.isRecording({ stream: 's' });
+    await zlm.getSnap({ stream: 's' });
+    await zlm.setServerConfig({ key: 'v' });
+    await zlm.getStatistic();
+    await zlm.getThreadsLoad();
+    await zlm.getVersion();
+  } finally { mock.reset(); }
+});
