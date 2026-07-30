@@ -44,7 +44,22 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
           if (u.port) rtmpPort = u.port;
         }
       } catch {
-        /* 保持回退值 */
+        // api.urls 失败：回退到 me.playBaseUrl 解析出的真实推流域名，
+        // 避免回退到浏览器访问地址（可能为 127.0.0.1 / 内网 IP）
+        const pb = me.data?.playBaseUrl;
+        if (pb) {
+          try {
+            const u = new URL(pb);
+            if (u.hostname) rtmpPushHost = u.hostname;
+            if (u.port) rtmpPort = u.port;
+          } catch {
+            /* 保持 window.location 兜底 */
+          }
+        } else {
+          // 既无 urls 也无 playBaseUrl：只能回退到浏览器访问地址，
+          // 可能为 127.0.0.1 / 内网 IP，推流域名或不可达，给出告警
+          console.warn('[configStore] api.urls 失败且 playBaseUrl 为空，rtmpPushHost 回退到浏览器地址，推流或不可达');
+        }
       }
       set({
         playBaseUrl: me.data?.playBaseUrl || '',

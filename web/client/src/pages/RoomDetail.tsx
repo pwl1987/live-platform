@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Tabs, Button, Tag, Card, Space, App, Spin, Descriptions, Input, Modal, Form, Select, Switch, Empty, InputNumber, Table, List, Popconfirm, Alert, Row, Col, Steps, Progress, Segmented } from 'antd';
@@ -187,7 +187,6 @@ function OverviewTab({ room, onAct, onSave, token, reload }: { room: RoomView; o
   };
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
-  const resolvePushUrl = useConfigStore((s) => s.resolvePushUrl);
   const addEditingField = useRoomStore((s) => s.addEditingField);
   const removeEditingField = useRoomStore((s) => s.removeEditingField);
   const applyRoomPatch = useRoomStore((s) => s.applyRoomPatch);

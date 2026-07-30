@@ -10,24 +10,39 @@ import { listActiveJobs } from './job-dispatch.js';
 import { getStreamDetail } from './stream-info.js';
 import { generateUrls } from './url-generator.js';
 
-// 读取 /proc/stat 计算 CPU 使用率（需要上一次采样）
+// 读取 /proc/stat 计算 CPU 使用率（需要上一次采样）；异步化 + 1s 缓存避免热路径同步 IO
 let lastCpu = null;
-function getCpuUsage() {
-  const stat = fs.readFileSync('/proc/stat', 'utf-8').split('\n')[0].split(/\s+/).slice(1).map(Number);
-  const idle = stat[3];
-  const total = stat.reduce((a, b) => a + b, 0);
-  let usage = 0;
-  if (lastCpu) {
-    const dTotal = total - lastCpu.total;
-    const dIdle = idle - lastCpu.idle;
-    usage = dTotal > 0 ? (1 - dIdle / dTotal) * 100 : 0;
+let cpuCache = { at: 0, value: 0 };
+async function getCpuUsage() {
+  const now = Date.now();
+  if (now - cpuCache.at < 1000 && lastCpu) return cpuCache.value;
+  try {
+    const stat = (await fs.promises.readFile('/proc/stat', 'utf-8'))
+      .split('\n')[0]
+      .split(/\s+/)
+      .slice(1)
+      .map(Number);
+    const idle = stat[3];
+    const total = stat.reduce((a, b) => a + b, 0);
+    let usage = 0;
+    if (lastCpu) {
+      const dTotal = total - lastCpu.total;
+      const dIdle = idle - lastCpu.idle;
+      usage = dTotal > 0 ? (1 - dIdle / dTotal) * 100 : 0;
+    }
+    lastCpu = { total, idle };
+    usage = Math.min(100, Math.max(0, usage));
+    cpuCache = { at: now, value: usage };
+    return usage;
+  } catch {
+    // 非 Linux 平台（如 macOS 开发机 / 非 Linux CI）无 /proc/stat，返回 0 而非抛出，
+    // 避免向上冒泡导致 getHostStats → getDashboard 整体 500
+    return 0;
   }
-  lastCpu = { total, idle };
-  return Math.min(100, Math.max(0, usage));
 }
 
 // 宿主机资源快照
-export function getHostStats() {
+export async function getHostStats() {
   const totalMem = os.totalmem();
   const freeMem = os.freemem();
   const usedMem = totalMem - freeMem;
@@ -39,7 +54,7 @@ export function getHostStats() {
     cpu: {
       cores: os.cpus().length,
       model: os.cpus()[0]?.model || 'unknown',
-      usage: getCpuUsage(),
+      usage: await getCpuUsage(),
       loadAvg: os.loadavg(),
     },
     memory: {
@@ -177,7 +192,7 @@ export async function getDashboard() {
     getStreamStats(),
   ]);
   return {
-    host: getHostStats(),
+    host: await getHostStats(),
     containers,
     streams,
     timestamp: Date.now(),

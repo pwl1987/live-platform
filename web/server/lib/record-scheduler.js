@@ -5,6 +5,7 @@ import { createCrudStore } from './store.js';
 import * as zlm from './zlm-client.js';
 import cron from 'node-cron';
 import { assertCron } from './cron-utils.js';
+import { logger } from './logger.js';
 
 const store = createCrudStore('record-schedules.json', []);
 const activeJobs = new Map(); // id -> {record: cronjob, stop: cronjob}
@@ -56,14 +57,14 @@ export const records = {
     const jobs = {};
     if (s.startCron) {
       jobs.record = cron.schedule(s.startCron, async () => {
-        console.log(`[record] 定时开始录制 ${s.app}/${s.stream}`);
-        try { await zlm.startRecord({ app: s.app, stream: s.stream }); } catch (e) { console.error(e.message); }
+        logger.info(`[record] 定时开始录制 ${s.app}/${s.stream}`);
+        try { await zlm.startRecord({ app: s.app, stream: s.stream }); } catch (e) { logger.error(e.message); }
       });
     }
     if (s.stopCron) {
       jobs.stop = cron.schedule(s.stopCron, async () => {
-        console.log(`[record] 定时停止录制 ${s.app}/${s.stream}`);
-        try { await zlm.stopRecord({ app: s.app, stream: s.stream }); } catch (e) { console.error(e.message); }
+        logger.info(`[record] 定时停止录制 ${s.app}/${s.stream}`);
+        try { await zlm.stopRecord({ app: s.app, stream: s.stream }); } catch (e) { logger.error(e.message); }
       });
     }
     activeJobs.set(id, jobs);

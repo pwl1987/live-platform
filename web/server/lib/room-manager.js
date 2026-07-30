@@ -182,22 +182,7 @@ async function withPgmLock(id, fn) {
   try { return await fn(); }
   finally { release(); }
 }
-// 派发 PGM 前等待 ZLM 释放上一实例的发布槽（publisher 断开后 ZLN 仍按 continue_push_ms 保留发布槽约 15s），
-// 否则新进程推流会被 'Already publishing' 拒绝（exit 187）并陷入重派死循环。
-// 超时须 > ZLN continue_push_ms（默认 15000ms），否则槽未释放就派发会稳定撞槽。可用 PGM_OUTPUT_OFFLINE_TIMEOUT_MS 覆盖。
-async function waitPgmOutputOffline(room, timeoutMs = Number(process.env.PGM_OUTPUT_OFFLINE_TIMEOUT_MS || 20000)) {
-  const app = room.app || 'live';
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const r = await _zlm.isMediaOnline({ schema: 'rtmp', vhost: '__defaultVhost__', app, stream: room.stream });
-      if (!(r && r.online)) return true;
-    } catch { /* 查询失败时按"未知"，继续等待 */ }
-    await new Promise((res) => setTimeout(res, 400));
-  }
-  console.warn(`[pgm] ${room.stream} 等待输出流下线超时，仍尝试发布`);
-  return false;
-}
+
 
 function pgmStreams(room) {
   const src = `${room.stream}_src`;
@@ -229,15 +214,7 @@ async function isMediaOnline(app, stream) {
   } catch { return false; }
 }
 
-// 通用：等待流上架（轮询 isMediaOnline）
-async function waitForStreamOnline(app, stream, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await isMediaOnline(app, stream)) return true;
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  return false;
-}
+
 
 // PGM 的 _filler 输入（输入0）因 ffmpeg reconnect 限制无法加重连，必须等其已在 ZLM 上架后再启动 PGM，
 // 否则 PGM 进程会因打不开 _filler 立即退出。冷启动/重建 zlm·ffmpeg 时尤为关键。
@@ -514,7 +491,7 @@ export async function restoreRooms() {
   restoreSwitchers();
 
   // 一次性拉取 ZLM 实际流列表，供 filler 僵尸检测（FR-12.3 补强：ffmpeg 报 running 但 ZLM 无流须重派）
-  let mediaList = [];
+  let mediaList;
   try {
     const r = await _zlm.getMediaList();
     mediaList = Array.isArray(r?.data) ? r.data : [];
@@ -961,7 +938,7 @@ export async function reconcile() {
   try {
     const aggressive = process.env.RECONCILE_AGGRESSIVE_CLEANUP === 'true';
     // 统一拉取 ZLM 实际流列表，供 ZLM/ffmpeg 两侧对账复用（含 filler 僵尸检测）
-    let mediaList = [];
+    let mediaList;
     try {
       const r = await _zlm.getMediaList();
       mediaList = Array.isArray(r?.data) ? r.data : [];

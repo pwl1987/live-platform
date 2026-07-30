@@ -2,7 +2,7 @@
 // 浏览器可渲染协议(FLV/HLS/WebRTC)提供「预览」，其余(RTMP/RTSP/SRT/TS)提供「检测」连通性。
 // 复用后端 /api/urls 生成全协议地址 + /api/streams/:app/:stream 确认在线协议。
 import { useEffect, useState, useCallback } from 'react';
-import { Input, Button, Tag, Tooltip, Space, message } from 'antd';
+import { Input, Button, Tag, Tooltip, message } from 'antd';
 import { CopyOutlined, PlayCircleOutlined, ApiOutlined, LoadingOutlined } from '@ant-design/icons';
 import api from '../api';
 import { copyText } from '../utils/clipboard';

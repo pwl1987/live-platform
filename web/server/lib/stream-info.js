@@ -11,7 +11,7 @@ export const BROWSER_PLAYABLE = new Set(['http-flv', 'hls', 'webrtc']);
 // 返回某路流(app/stream)的综合信息
 export async function getStreamDetail(app = 'live', stream) {
   app = app || 'live';
-  let list = [];
+  let list;
   try {
     const r = await zlm.getMediaList({ app, stream });
     list = Array.isArray(r?.data) ? r.data : [];

@@ -2,6 +2,7 @@
 // 房间状态鉴权：pending/ended 拒绝，ready/live 放行
 import { getRoomByStream, fallbackToFiller } from './room-manager.js';
 import { auth } from './auth-manager.js';
+import { logger } from './logger.js';
 
 // 判断 IP 是否落在指定 CIDR 内（纯函数，便于单测）。默认内部网段 172.16.0.0/12（Docker 默认 bridge）。
 function ipToNum(ip) {
@@ -38,12 +39,12 @@ export async function handleOnPublish(req, res) {
   // 先查房间状态
   const statusCheck = checkStreamAllowed(stream);
   if (statusCheck.code !== 0) {
-    console.log(`[hook] on_publish 拒绝(状态) ${stream}: ${statusCheck.msg}`);
+    logger.info(`[hook] on_publish 拒绝(状态) ${stream}: ${statusCheck.msg}`);
     return res.json(statusCheck);
   }
   // 再查鉴权白名单/token
   const authCheck = auth.checkPublish({ ip, param });
-  if (authCheck.code !== 0) console.log(`[hook] on_publish 拒绝(鉴权) ${stream}: ${authCheck.msg}`);
+  if (authCheck.code !== 0) logger.info(`[hook] on_publish 拒绝(鉴权) ${stream}: ${authCheck.msg}`);
   res.json(authCheck);
 }
 
@@ -51,7 +52,7 @@ export function handleOnPlay(req, res) {
   const { stream, ip, param } = req.body || {};
   const statusCheck = checkStreamAllowed(stream);
   if (statusCheck.code !== 0) {
-    console.log(`[hook] on_play 拒绝(状态) ${stream}: ${statusCheck.msg}`);
+    logger.info(`[hook] on_play 拒绝(状态) ${stream}: ${statusCheck.msg}`);
     return res.json(statusCheck);
   }
   const authCheck = auth.checkPlay({ ip, param });
@@ -61,14 +62,14 @@ export function handleOnPlay(req, res) {
 export function handleOnStreamChanged(req, res) {
   const { app, stream, regist, ip } = req.body || {};
   if (regist) {
-    console.log(`[hook] 流注册 ${app}/${stream}`);
+    logger.info(`[hook] 流注册 ${app}/${stream}`);
   } else {
     // 外部真实信号断开：若房间仍 live 且有占位垫片、当前并非垫片在播，则恢复占位垫片（切换台回切）。
     // 避免外部流结束后房间空转；同时防止把 filler 自身停止事件误判为外部断开（filler 为内部网段）。
     const room = getRoomByStream(stream);
     if (room && room.status === 'live' && room.pgmActive && room.pgmMap !== 1 && !isInternalIp(ip)) {
-      console.log(`[hook] 外部主源(_src)断开，PGM 切到垫片 ${stream}`);
-      fallbackToFiller(room.id, { reason: 'external-left' }).catch((e) => console.error('[hook] fallbackToFiller 失败', e));
+      logger.info(`[hook] 外部主源(_src)断开，PGM 切到垫片 ${stream}`);
+      fallbackToFiller(room.id, { reason: 'external-left' }).catch((e) => logger.error('[hook] fallbackToFiller 失败', e));
     }
   }
   res.json({ code: 0 });
@@ -77,9 +78,9 @@ export function handleOnStreamNotFound(req, res) { res.json({ code: 0 }); }
 export function handleOnStreamNoneReader(req, res) { res.json({ code: 0, close: false }); }
 export function handleOnRecordMp4(req, res) {
   const { file_path, stream } = req.body || {};
-  console.log(`[hook] 录制完成 ${stream}: ${file_path}`);
+  logger.info(`[hook] 录制完成 ${stream}: ${file_path}`);
   res.json({ code: 0 });
 }
-export function handleOnServerStarted(req, res) { console.log('[hook] ZLM 已启动'); res.json({ code: 0 }); }
+export function handleOnServerStarted(req, res) { logger.info('[hook] ZLM 已启动'); res.json({ code: 0 }); }
 export function handleOnServerKeepalive(req, res) { res.json({ code: 0 }); }
 export function handleOnFlowReport(req, res) { res.json({ code: 0 }); }
