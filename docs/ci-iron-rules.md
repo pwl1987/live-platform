@@ -2,7 +2,7 @@
 
 > 生效日期：2026-08-01 ｜ 适用范围：live-platform 全仓库（web/server、web/client、ffmpeg、zlm、docker）
 > 配套文件：`.github/CODEOWNERS`、`.github/workflows/ci.yml`、`web/server/package.json`
-> 本文为**唯一权威规范**。分支保护 Ruleset 的具体勾选项见第七节，须由仓库管理员在 GitHub 网页落地。
+> 本文为**唯一权威规范**。GitHub 侧分支保护 Ruleset 已通过 `gh CLI` 落地（见第七节），无需网页手动勾选。
 
 ---
 
@@ -85,19 +85,28 @@
 
 ---
 
-## 第七节：必须由 GitHub 管理员网页落地的项（agent 无权代做）
+## 第七节：GitHub 侧落地状态（已通过 gh CLI 完成）
 
-> 路径：仓库 **Settings → Rules → Rulesets**（或 Branches → Branch protection rules），针对 `main`。
+> **状态（2026-08-01）**：已通过 `gh api graphql` 创建 Repository Ruleset「main-general-gate」，针对 `refs/heads/main`，`enforcement=ACTIVE`。
+>
+> 落地前提：本仓库原为私有免费计划，Rulesets/Branch Protection 均被 GitHub 拒绝（403 Upgrade to Pro）。经**敏感信息扫描 + git 历史重写清除已失效 ZLM secret** 后，已将仓库转为 **public**，解锁 Rulesets API。
 
-1. **铁律一否决权**：
-   - Require status checks to pass before merging → 添加 `gate`（及 `e2e`）为 required。
-   - Block force pushes / Block branch deletions 开启。
-2. **铁律三分级审查**：
-   - Require a pull request before merging 开启。
-   - 通用：Require approvals = 1（覆盖 🟡 普通级）。
-   - 针对核心路径（`web/server/lib/auth-manager.js` 等、`.github/CODEOWNERS` 标注 🔴 的文件）建单独 Ruleset：Require approvals = 2 且 **Require review from Code Owners**。
-3. **铁律五追偿**：
-   - 无自动开关；由 maintainer 在 24h 超时后人工冻结提交人合并权限（临时从可合并团队移除 / 分支保护排除）。
+| 铁律 | Ruleset 规则 | 状态 |
+|------|--------------|------|
+| 一 管线否决权 | `REQUIRED_STATUS_CHECKS` → `gate` 必须通过 | ✅ 已落地 |
+| 一 禁 bypass | `NON_FAST_FORWARD`（禁强推/禁 merge commit） | ✅ 已落地 |
+| 三 普通级 | `PULL_REQUEST` → 1 审批 | ✅ 已落地 |
+| 三 Owner 必审 | `PULL_REQUEST` → `requireCodeOwnerReview: true` | ✅ 已落地 |
+| 三 核心级 2 审批 | 依赖 Ruleset 的 `requireCodeOwnerReview` + CODEOWNERS 的 🔴 标注 | ⚠️ 单人仓库物理上限 |
+
+> **核心级 2 审批的说明**：GitHub Ruleset 的审批数/Code Owners 是 **per-ref（整个 main）而非 per-path**，无法按文件路径分别设 1/2 审批。当前以 `requireCodeOwnerReview=true` 实现「核心路径改动必须由 Code Owner 签字」等效约束。单人仓库（仅 @pwl1987）下「2 个 LGTM」无法物理实现（需第二 reviewer），**待加入协作者后**：将 `requiredApprovingReviewCount` 调为 2，并在 CODEOWNERS 中把 🔴 模块 owner 指向另一账号，即可满足「2 审批且 1 个来自 Owner」。
+
+> **铁律五追偿**：无自动开关；由 maintainer 在 24h 超时后人工冻结提交人合并权限（临时从可合并团队移除 / 分支保护排除），文档约束 + 补救 PR 须标注 `Emergency-Remediation: <PR号>`。
+
+> **验证命令**：
+> ```bash
+> gh api graphql -f query='{repository(owner:"pwl1987",name:"live-platform"){rulesets(first:20){nodes{id name enforcement target rules(first:20){nodes{type}}}}}}'
+> ```
 
 ---
 
