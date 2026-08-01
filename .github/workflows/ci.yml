@@ -58,7 +58,7 @@ jobs:
       - run: npm install --no-package-lock
       - run: npm test
 
-  # ========== 依赖安全审计：三处 package.json 高危漏洞即失败 ==========
+  # ========== 依赖安全审计：三处 package.json 高危漏洞即失败（铁律一否决权）==========
   audit:
     runs-on: ubuntu-latest
     strategy:
@@ -82,9 +82,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: 依赖审计（高危及以上，当前为信息性不阻断）
-        continue-on-error: true
-        run: ${{ matrix.install }} && npm audit --audit-level=high || true
+      - name: 依赖审计（高危及以上即失败，纳入管线否决权）
+        run: ${{ matrix.install }} && npm audit --audit-level=high
 
   shellcheck:
     runs-on: ubuntu-latest
@@ -143,26 +142,61 @@ jobs:
         if: always()
         run: docker compose down -v --remove-orphans
 
+  # ========== 接口契约必测门禁（铁律四）：API 面改动须带集成测试 ==========
+  api-contract-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: 接口契约必测检测
+        run: bash scripts/ci-api-contract-gate.sh origin/main
+
+  # ========== 增量覆盖率门禁（铁律二）：改动行 ≥85% 且整体下跌不超 0.5% ==========
+  delta-coverage-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/server
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/server/package-lock.json
+      - run: npm ci
+      - name: 生成全量覆盖率（lcov）
+        run: npm run test:cov -- --test-reporter=lcov --test-reporter-destination=coverage/lcov.info || true
+      - name: 增量覆盖率检测
+        run: bash ../../scripts/ci-delta-coverage.sh origin/main coverage/lcov.info
+
   gate:
     if: always()
-    needs: [backend, frontend, ffmpeg, audit, shellcheck, compose, e2e]
+    needs: [backend, frontend, ffmpeg, audit, shellcheck, compose, e2e, api-contract-gate, delta-coverage-gate]
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "backend:    ${{ needs.backend.result }}"
-          echo "frontend:   ${{ needs.frontend.result }}"
-          echo "ffmpeg:     ${{ needs.ffmpeg.result }}"
-          echo "audit:      ${{ needs.audit.result }}"
-          echo "shellcheck: ${{ needs.shellcheck.result }}"
-          echo "compose:    ${{ needs.compose.result }}"
-          echo "e2e:        ${{ needs.e2e.result }}"
+          echo "backend:             ${{ needs.backend.result }}"
+          echo "frontend:            ${{ needs.frontend.result }}"
+          echo "ffmpeg:              ${{ needs.ffmpeg.result }}"
+          echo "audit:               ${{ needs.audit.result }}"
+          echo "shellcheck:          ${{ needs.shellcheck.result }}"
+          echo "compose:             ${{ needs.compose.result }}"
+          echo "e2e:                 ${{ needs.e2e.result }}"
+          echo "api-contract-gate:   ${{ needs.api-contract-gate.result }}"
+          echo "delta-coverage-gate: ${{ needs.delta-coverage-gate.result }}"
           if [ "${{ needs.backend.result }}" != "success" ] \
           || [ "${{ needs.frontend.result }}" != "success" ] \
           || [ "${{ needs.ffmpeg.result }}" != "success" ] \
           || [ "${{ needs.audit.result }}" != "success" ] \
           || [ "${{ needs.shellcheck.result }}" != "success" ] \
           || [ "${{ needs.compose.result }}" != "success" ] \
-          || [ "${{ needs.e2e.result }}" != "success" ]; then
+          || [ "${{ needs.e2e.result }}" != "success" ] \
+          || [ "${{ needs.api-contract-gate.result }}" != "success" ] \
+          || [ "${{ needs.delta-coverage-gate.result }}" != "success" ]; then
             echo "❌ CI 未全部通过"; exit 1
           fi
           echo "✅ 所有 CI 检查通过"
