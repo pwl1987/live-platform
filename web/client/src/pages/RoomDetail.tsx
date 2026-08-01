@@ -515,11 +515,21 @@ const FAILOVER_LABELS: Record<string, string> = { auto: 'auto 软切+原生', na
 const failoverLabel = (s?: string) => FAILOVER_LABELS[s || 'auto'] || 'auto 软切+原生';
 
 // 功能页内嵌实时预览（FR：垫片/插播/编排/角标/切播 预览播放）——预览房间当前在播输出
-function RoomPreview({ stream }: { stream?: string }) {
+function RoomPreview({ stream, playable }: { stream?: string; playable?: boolean }) {
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
   const zlmHttpPort = useConfigStore((s) => s.zlmHttpPort);
   const base = resolvePlayBase({ playBaseUrl, zlmHttpPort });
   if (!stream) return null;
+  // 房间暂无可播放输出（未开播/未配置垫片）时不发起拉流，避免对不存在的流 404 刷屏与播放器崩溃
+  if (playable === false) {
+    return (
+      <Card size="small" title="实时预览" className="lp-content-card" style={{ marginBottom: 16 }} styles={{ body: { padding: 0 } }}>
+        <div style={{ background: '#000', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9aa0a6', fontSize: 13, textAlign: 'center', padding: 24, lineHeight: 1.9 }}>
+          该房间当前无输出流<br />（未开播或未配置垫片）
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card size="small" title="实时预览" className="lp-content-card" style={{ marginBottom: 16 }} styles={{ body: { padding: 0 } }}>
       <div style={{ background: '#000', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -714,7 +724,7 @@ function FillerTab({ room, media, onSave }: { room: RoomView; media: MediaData; 
   const fl = room.filler;
   return (
     <Card title="垫片（预直播预告画面）" className="lp-content-card" extra={fl && <Tag color="blue">{fl.type}</Tag>}>
-      <RoomPreview stream={`${room.stream}_filler`} />
+      <RoomPreview stream={`${room.stream}_filler`} playable={!!room.filler} />
       {!editing && fl ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -749,7 +759,7 @@ function InsertTab({ room, media, onSave }: { room: RoomView; media: MediaData; 
   const modeLabel: Record<string, string> = { manual: '手动触发', auto: '随直播自动', schedule: '定时插播' };
   return (
     <Card title={<Space size={4}><ApiOutlined />插播（广告/短片插入）</Space>} className="lp-content-card" extra={ins && <Tag color={ins.active ? 'green' : 'default'}>{ins.active ? '启用' : '停用'}</Tag>}>
-      <RoomPreview stream={room.stream} />
+      <RoomPreview stream={room.stream} playable={room.status === 'live' || (room.status === 'ready' && !!room.filler)} />
       {!editing && ins ? (
         <>
           <Descriptions column={1} size="small" bordered>
@@ -793,7 +803,7 @@ function OverlayTab({ room, overlayList, onSave }: { room: RoomView; overlayList
   };
   return (
     <div>
-      <RoomPreview stream={room.stream} />
+      <RoomPreview stream={room.stream} playable={room.status === 'live' || (room.status === 'ready' && !!room.filler)} />
       <Alert message="在「系统设置→角标库」创建角标模板，这里选用启用。支持台标Logo、滚动字幕、文字条、提示标四种。" type="info" style={{ marginBottom: 16 }} />
       <Card title="已启用角标" size="small" style={{ marginBottom: 16 }}>
         {enabled.length === 0 ? <Empty description="未启用角标" /> : enabled.map((e: RoomOverlay) => <Tag key={e.id} color="blue">{e.name}</Tag>)}
@@ -1190,8 +1200,8 @@ function SwitcherTab({ roomId, stream, switcher, pgm }: { roomId: string; stream
   const btnStyle = (t: number): CSSProperties => ({ width: 120, height: 60, fontSize: 16, border: current === t ? '3px solid var(--lp-primary)' : undefined });
 
   return (
-    <Card title="紧急切播控制台" className="lp-content-card" extra={switcher && <Tag color="processing">输出 {stream}_pgm</Tag>}>
-      <RoomPreview stream={stream} />
+        <Card title="紧急切播控制台" className="lp-content-card" extra={switcher && <Tag color="processing">输出 {stream}_pgm</Tag>}>
+          <RoomPreview stream={stream} playable={!!switcher} />
       {!switcher ? (
         <>
           <Alert type="info" message="常驻 ffmpeg 同时接收主路/备路/垫片，一键切换。主路断开自动切备路/垫片。" style={{ marginBottom: 16 }} />

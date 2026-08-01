@@ -107,6 +107,38 @@ export function validateRoomStreamName(name) {
   return name;
 }
 
+// ========== transcode customArgs 输入治理 ==========
+// [AI修复] B2：管理员可配置的转码自定义参数原样 split(' ') 注入 ffmpeg argv。
+// 虽 execFile 数组无 shell 注入，但 ffmpeg 语义可被滥用（如 "-i file:/etc/passwd"
+// 探测本地文件、pipe:/concat: 读取宿主机文件）。此处复用 BLOCKED_SCHEME 元协议
+// 黑名单 + 控制字符拦截，在注入前阻断危险的本地文件读取面，同时保留高级用户
+// 自由参数能力（纯编码/滤镜参数不受影响）。
+// 校验：仅阻断危险的本地文件读取面（ffmpeg 元协议 file:/pipe:/concat:/subfile:/crypto:/tls:/data:/fd:/tftp:），
+// 以及任何控制字符（防参数截断注入）。参数值形态（如 slower / 2000k / scale=640:-2）均为 ffmpeg
+// 合法语法，不应限制——execFile 数组已天然隔离 shell 注入，故不建模"裸值=命令"的伪威胁
+// （遵守红队铁律：不为不存在的威胁建模、不破坏真实链路）。
+const CONTROL_CHAR_REG = /[\u0000-\u001f\u007f]|\t|\r|\n|\v|\f|\0/;
+const DANGEROUS_CUSTOM_SCHEME = /^(file|pipe|concat|subfile|crypto|tls|data|fd|tftp):/i;
+
+export function validateCustomArgs(raw) {
+  if (raw == null) return [];
+  if (typeof raw !== 'string') throw new Error('customArgs 必须为字符串');
+  const parts = raw.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return [];
+  if (parts.length > 64) throw new Error('customArgs 参数过多（上限 64）');
+  for (const p of parts) {
+    if (DANGEROUS_CUSTOM_SCHEME.test(p)) {
+      auditReject('customArgs', p);
+      throw new Error('无效的转码自定义参数'); // 通用文案，不泄露 payload/规则（与 validateStreamUrl 一致）
+    }
+    if (CONTROL_CHAR_REG.test(p)) {
+      auditReject('customArgs', p);
+      throw new Error('无效的转码自定义参数'); // 同上：脱敏
+    }
+  }
+  return parts;
+}
+
 // ========== ffmpeg filter 文本转义 ==========
 // ⚠️ 仅用于 ffmpeg filter 字符串（如 drawtext text=），绝不用于 shell 命令参数！
 //   shell 参数依赖 execFile 数组天然隔离，不要手动反斜杠转义 shell。

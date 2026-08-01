@@ -68,7 +68,12 @@ export default function UnifiedPlayer({ request, url, autoPlay = true, onPlaying
     }
     if (playerRef.current) {
       try {
-        playerRef.current?.destroy();
+        // 先停止加载，避免 hls.js 在 destroy 后仍异步 reload，触发对已卸载 video 的竞态访问崩溃
+        const p = playerRef.current as unknown as { stopLoad?: () => void };
+        if (typeof p.stopLoad === 'function') {
+          try { p.stopLoad(); } catch { /* noop */ }
+        }
+        playerRef.current.destroy();
       } catch {
         /* noop */
       }
@@ -145,23 +150,35 @@ export default function UnifiedPlayer({ request, url, autoPlay = true, onPlaying
         setState('playing');
       } else if (activeProto === 'hls') {
         if (v.canPlayType('application/vnd.apple.mpegurl')) {
+          // Safari 原生 HLS：浏览器自管重试，失败即上报
           v.src = target;
-          await v.play();
-          setState('playing');
+          v.play().then(() => setState('playing')).catch(() => onFail());
         } else if (Hls.isSupported()) {
-          const hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 });
+          // 关键：关闭 hls.js 的自动无限重试（默认对 404/网络错误反复 reload，
+          // 流不存在时与组件卸载/重连竞态，触发“Cannot read properties of null (reading 'getBoundingClientRect')”崩溃）。
+          const hls = new Hls({
+            lowLatencyMode: true,
+            liveSyncDurationCount: 2,
+            enableWorker: false,
+            backBufferLength: 6,
+          });
           playerRef.current = hls;
           hls.loadSource(target);
           hls.attachMedia(v);
           hls.on(Hls.Events.ERROR, (_e, data) => {
             if (cancelledRef.current) return;
-            if (!data.fatal) return;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-            else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-            else onFail();
+            const errType = data?.type;
+            const fatal = data?.fatal;
+            console.warn('[HLS] error', errType, data?.details, fatal);
+            // 任何错误先停止自动重试，杜绝 hls.js 对 404 死循环 reload 引发崩溃/刷屏
+            try { hls.stopLoad(); } catch { /* noop */ }
+            if (fatal && errType === Hls.ErrorTypes.MEDIA_ERROR) {
+              try { hls.recoverMediaError(); return; } catch { /* 恢复失败则走统一重试 */ }
+            }
+            // 网络错误（含 404）/致命媒体错误：交给 UnifiedPlayer 统一有限重试，最多 MAX_RETRY 次后进入断流态
+            onFail();
           });
-          await v.play();
-          setState('playing');
+          v.play().then(() => setState('playing')).catch(() => onFail());
         } else {
           onFail();
         }

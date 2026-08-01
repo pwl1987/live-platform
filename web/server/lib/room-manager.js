@@ -8,7 +8,7 @@ import { buildTranscodeArgs, detectHwAccel } from './transcode-manager.js';
 import { getTuning } from './tuning.js';
 import { stopDelay, startDelay } from './delay-manager.js';
 import { stopAudioNormalize, stopAudioMonitor, startAudioNormalize } from './audio-manager.js';
-import { safeProbeStream, escapeFilterText, validateRoomStreamName } from './ffmpeg-safe.js';
+import { safeProbeStream, escapeFilterText, validateRoomStreamName, validateCustomArgs } from './ffmpeg-safe.js';
 import { detectContentAnomaly } from './content-probe.js';
 import { assertCronSource, assertCronConfig } from './cron-utils.js';
 import fs from 'fs';
@@ -1143,7 +1143,8 @@ async function startTranscode(room) {
     acodec: tc.acodec || 'aac',
     ar: tc.ar || 0,
   });
-  if (tc.customArgs) cmd.push(...tc.customArgs.split(' ').filter(Boolean));
+  // [AI修复] B2：customArgs 经校验器注入，阻断 file:/pipe:/concat: 等本地文件读取面
+  if (tc.customArgs) cmd.push(...validateCustomArgs(tc.customArgs));
   const result = await _dispatchJob({ type: 'transcode', name: `tc-${room.id}`, cmd });
   return { containerId: result.id, hwEncoder };
 }

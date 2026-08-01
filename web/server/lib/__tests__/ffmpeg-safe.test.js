@@ -7,6 +7,7 @@ import {
   escapeFilterText,
   validateStreamUrl,
   validateRoomStreamName,
+  validateCustomArgs,
   safeProbeStream,
   runChild,
 } from '../ffmpeg-safe.js';
@@ -112,6 +113,58 @@ test('validateRoomStreamName 拒绝非法字符与超长', () => {
   assert.throws(() => validateRoomStreamName('../escape'));
   assert.throws(() => validateRoomStreamName('a.b/c')); // 含 . 与 / 应被拒
   assert.throws(() => validateRoomStreamName('a'.repeat(65)));
+});
+
+// ---------- validateCustomArgs（B2）：阻断转码自定义参数的本地文件读取面 ----------
+// 拒绝：ffmpeg 危险元协议（file:/pipe:/concat: 等）+ 控制字符。
+// 注意：参数值形态（slower/2000k/scale=640:-2）均为 ffmpeg 合法语法，且 execFile 数组
+// 已天然隔离 shell 注入，故不建模"裸值=命令"伪威胁（红队铁律）。
+const REJECT_ARGS = [
+  '-i file:/etc/passwd',              // 探测本地文件
+  'pipe:cat /etc/shadow',             // pipe 协议读命令输出
+  'concat:/etc/passwd|/etc/shadow',   // concat 协议读本地文件列表
+  'subfile:///etc/hostname',          // subfile 协议
+  'crypto://x', 'tls://1.2.3.4', 'data:text/plain,hi', 'fd://3', 'tftp://h',
+  'a\0b',                             // NUL 控制字符（单 token 内未被 \s 分解，应被拦）
+];
+for (const a of REJECT_ARGS) {
+  test(`validateCustomArgs 拒绝危险/非法参数: ${JSON.stringify(a)}`, () => {
+    assert.throws(() => validateCustomArgs(a));
+  });
+}
+
+test('validateCustomArgs 接受合法编码/滤镜参数（含裸值形态）', () => {
+  // 保留高级用户自由参数能力（纯编码参数不受影响）
+  assert.deepEqual(
+    validateCustomArgs('-preset slower -b:v 2000k -vf scale=640:-2'),
+    ['-preset', 'slower', '-b:v', '2000k', '-vf', 'scale=640:-2'],
+  );
+});
+
+test('validateCustomArgs 接受字面命令串（execFile 数组隔离，非伪威胁）', () => {
+  // 'rm -rf /' 作为 ffmpeg 参数是字面量，底层 execFile 数组不会触发 shell 执行
+  assert.deepEqual(validateCustomArgs('rm -rf /'), ['rm', '-rf', '/']);
+});
+
+test('validateCustomArgs 空值/空白返回空数组', () => {
+  assert.deepEqual(validateCustomArgs(null), []);
+  assert.deepEqual(validateCustomArgs('   '), []);
+  assert.deepEqual(validateCustomArgs(''), []);
+});
+
+test('validateCustomArgs 拒绝超长（>64 参数）', () => {
+  const many = Array.from({ length: 65 }, (_, i) => `-x${i}`).join(' ');
+  assert.throws(() => validateCustomArgs(many));
+});
+
+test('validateCustomArgs 拒绝时不泄露原始 payload/规则细节', () => {
+  for (const a of ['-i file:/etc/passwd', 'a\0b']) {
+    try { validateCustomArgs(a); assert.fail('应拒绝: ' + JSON.stringify(a)); }
+    catch (e) {
+      assert.ok(!e.message.includes('/etc/passwd'), '不应泄露路径');
+      assert.equal(e.message, '无效的转码自定义参数');
+    }
+  }
 });
 
 // ---------- 集成：safeProbeStream 对恶意 URL 走校验拦截（不触达 shell）----------

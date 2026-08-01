@@ -1,0 +1,40 @@
+# Promtail 配置（配合 docker-compose.logging-loki.yml）
+# 采集本机 docker 容器 json-file 日志，结构化解析 pino 的 JSON 行，
+# 按 container_name / compose_service / level 打标签送 Loki。
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_services: true          # 自动发现 compose 服务
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: live-platform
+          # 用 container 名作为流标签；pino JSON 的 level/reqId/msg 由 pipeline_stages 抽取
+    pipeline_stages:
+      # 从 json-file 的 log 字段解析 pino JSON
+      - docker: {}
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            reqId: reqId
+            tag: tag
+      - labels:
+          level:
+          tag:
+      # 非 JSON 行（如 ffmpeg 原始输出）归一为 raw
+      - regex:
+          expression: '^\{.*\}$'
+          source: message
+      - labels:
+          compose_service:

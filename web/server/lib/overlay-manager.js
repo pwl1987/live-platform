@@ -45,8 +45,21 @@ function positionToXY(position, _scaleW = 0) {
 
 // 根据房间启用的角标列表，生成 ffmpeg filter_complex 片段
 // 返回 { videoFilter: "[v0][l1]overlay=...[v1];...", needsInputs: ['/media/...'] }
+// [AI修复] 角标 position 白名单校验：越界值静默走默认会生成非预期布局，
+// 此处显式校验并抛出，使配置错误在组装期暴露而非静默降级。
+const VALID_POSITIONS = new Set([
+  'top-left', 'top-right', 'bottom-left', 'bottom-right', 'top', 'bottom',
+]);
+
 export function buildOverlayFilter(enabledOverlays, opts = {}) {
   if (!enabledOverlays || enabledOverlays.length === 0) return { videoFilter: null, extraInputs: [] };
+
+  for (const ov of enabledOverlays) {
+    const cfg = ov.config || {};
+    if (cfg.position && !VALID_POSITIONS.has(cfg.position)) {
+      throw new Error(`无效的角标 position: "${cfg.position}"，允许值: ${[...VALID_POSITIONS].join(', ')}`);
+    }
+  }
 
   const filters = [];
   const extraInputs = [];
@@ -64,7 +77,10 @@ export function buildOverlayFilter(enabledOverlays, opts = {}) {
       const idx = ++inputIdx;
       extraInputs.push({ type: 'image', file: cfg.file, scale: cfg.scale || 0.15, opacity: cfg.opacity || 1 });
       const scaleExpr = cfg.scale ? `[${idx}:v]scale=iw*${cfg.scale}:ih*${cfg.scale}[s${idx}];` : '';
-      filters.push(`${scaleExpr}[${prevLabel}][s${idx}||${idx}:v]overlay=${posXY}[${outLabel}]`);
+      // [AI修复] 原拼接误用 "||" 生成非法 filter 图（[s${idx}||${idx}:v]），
+      // 正确应为 overlay 输入标签 [${prevLabel}] 与缩放后的 logo 流 [s${idx}]。
+      const logoInput = cfg.scale ? `[s${idx}]` : `[${idx}:v]`;
+      filters.push(`${scaleExpr}[${prevLabel}]${logoInput}overlay=${posXY}[${outLabel}]`);
       prevLabel = outLabel;
     } else if (ov.type === 'ticker') {
       // 滚动字幕（跑马灯）：drawtext + x 随时间滚动

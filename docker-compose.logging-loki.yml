@@ -1,0 +1,74 @@
+# =============================================================================
+# OBS-1 集中式日志采集 — Loki + Promtail 叠加配置（可选，多实例部署才需要）
+# -----------------------------------------------------------------------------
+# 单实例部署：pino 已输出 JSON 到 stdout，Docker json-file 默认采集即够用，
+#              无需启用本文件（见下方 logging: 默认段）。
+# 多实例 / 多机：经本 overlay 将各服务日志统一送 Loki，pino JSON 可被 Promtail
+#              直接解析为结构化标签（level/reqId/msg），便于告警与排障。
+#
+# 用法（与 docker-compose.yml 叠加）：
+#   docker compose -f docker-compose.yml -f docker-compose.logging-loki.yml up -d
+#
+# 注意：本文件仅新增服务（loki / promtail）与 logging 驱动覆盖，不改动既有
+#       web/zlm/ffmpeg 的业务逻辑与端口映射，符合"不破坏真实链路"铁律。
+# =============================================================================
+
+services:
+  # ---- 统一日志驱动：所有服务默认经 json-file 落盘并限容，防止磁盘撑爆 ----
+  # （单实例也建议保留此段，避免无限增长日志吃满磁盘水位）
+  ffmpeg:
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  zlm:
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+  web:
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  # ---- Loki：日志聚合后端（仅索引元数据+压缩块，不存全文原样）----
+  loki:
+    image: grafana/loki:3.1
+    container_name: lp-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    restart: always
+    expose:
+      - "3100"
+    volumes:
+      - loki_data:/loki
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # ---- Promtail：采集本机所有容器 json-file 日志 → 推送 Loki ----
+  # 用 docker service discovery 自动发现 lp- 前缀服务，按 container_name 打 label。
+  promtail:
+    image: grafana/promtail:3.1
+    container_name: lp-promtail
+    restart: always
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./docker/promtail.yml:/etc/promtail/config.yml:ro
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  loki_data:
