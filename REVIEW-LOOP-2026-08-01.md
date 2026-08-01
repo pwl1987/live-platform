@@ -142,7 +142,7 @@
   白名单 = `::1,127.0.0.1,172.16-31,192.168,10.0`，**不含公网 IP** → 外部无法直接调 ZLM API。
   hook 回调走 `http://web:3000`（compose 内网），网段信任面闭合。
 - 🔧 **OBS-3a apiDebug=1 已硬化为 0**：原值会将每次请求/回复完整内容打印日志，泄露 secret/流地址。已改 0 + [AI修复] 注释。
-- 🔧 **OBS-3b secret 明文硬编码已清空**：原 `secret=ZLM_SECRET_REMOVED_BY_SECURITY_CLEANUP` 固定值随仓库入库，
+- 🔧 **OBS-3b secret 明文硬编码已清空**：原 `secret=<已脱敏: 历史固定值>` 固定值随仓库入库，
   web 端读到的永远是固定值（半硬编码，违密钥治理铁律）。已清空，交由 ZLM 启动随机生成 + 加安全告警注释。
 - ✅ `allow_cross_domains=1` + `forwarded_ip_header=` 空：ZLM 侧 CORS 全通且未设可信代理头，但 ZLM 不直连公网
   （白名单已挡），CORS 风险由 web 层（已收紧）承担，ZLM 内部 CORS 影响有限。**不改动**（避免破坏真实链路）。

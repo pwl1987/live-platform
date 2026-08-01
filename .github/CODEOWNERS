@@ -6,52 +6,54 @@
 #   - 🟡 普通级：PR 必须 1 个 LGTM
 #   - 🟢 零级：README/注释/非生产配置 0 LGTM（流水线仍须全绿）
 #
-# 注意：本文件仅声明"谁是指定 Code Owner"。强制要求的 review 人数
-#       与"核心级需 Owner 签字"由 GitHub 网页 Ruleset 设置落地
-#       （见 docs/ci-iron-rules.md 第七节），本文件无法单独实现该约束。
+# 当前为单人仓库（owner: @pwl1987），尚无以团队为单位的真实 Owner，
+# 故所有 Owner 统一指向 @pwl1987。一旦引入协作者/团队，请改为对应
+# @live-platform/<team> 并同步更新对应 Ruleset 的 Code Owners 必审范围。
+# 强制要求的 review 人数与"核心级需 Owner 签字"由 GitHub Ruleset 落地
+# （见 docs/ci-iron-rules.md 第七节），本文件仅声明"谁是指定 Code Owner"。
 # =============================================================================
 
 # ---- 🔴 核心级：账密 / 会话 / 鉴权 / CSRF / 备份签名（支付等价敏感面）----
-/web/server/lib/auth-manager.js        @live-platform/backend-core
-/web/server/lib/password.js            @live-platform/backend-core
-/web/server/lib/session-secret.js      @live-platform/backend-core
-/web/server/lib/csrf.js                @live-platform/backend-core
-/web/server/lib/_shared.js             @live-platform/backend-core
-/web/server/lib/audit.js               @live-platform/backend-core
-/web/server/lib/backup.js              @live-platform/backend-core
-/web/server/lib/backup-restore.js      @live-platform/backend-core
-/web/server/lib/rate-limit.js          @live-platform/backend-core
+/web/server/lib/auth-manager.js        @pwl1987
+/web/server/lib/password.js            @pwl1987
+/web/server/lib/session-secret.js      @pwl1987
+/web/server/lib/csrf.js                @pwl1987
+/web/server/lib/_shared.js             @pwl1987
+/web/server/lib/audit.js               @pwl1987
+/web/server/lib/backup.js              @pwl1987
+/web/server/lib/backup-restore.js      @pwl1987
+/web/server/lib/rate-limit.js          @pwl1987
 
 # ---- 🔴 核心级：对外 API 路由（接口契约必测，铁律第四条）----
-/web/server/routes/                    @live-platform/backend-core
+/web/server/routes/                    @pwl1987
 
 # ---- 🔴 核心级：数据库 Schema / 存储抽象（Schema 变更核心级）----
-/web/server/lib/store.js               @live-platform/backend-core
-/web/server/lib/drivers/               @live-platform/backend-core
-/web/server/lib/sqlite-connection.js   @live-platform/backend-core
-/web/server/lib/migrations/            @live-platform/backend-core
+/web/server/lib/store.js               @pwl1987
+/web/server/lib/drivers/               @pwl1987
+/web/server/lib/sqlite-connection.js   @pwl1987
+/web/server/lib/migrations/            @pwl1987
 
 # ---- 🔴 核心级：ffmpeg 输入治理 / 命令构建（命令注入高风险面）----
-/web/server/lib/ffmpeg-safe.js         @live-platform/backend-core
-/web/server/lib/docker-orchestrator.js @live-platform/backend-core
-/web/server/lib/overlay-manager.js     @live-platform/backend-core
+/web/server/lib/ffmpeg-safe.js         @pwl1987
+/web/server/lib/docker-orchestrator.js @pwl1987
+/web/server/lib/overlay-manager.js     @pwl1987
 
 # ---- 🟡 普通级：业务编排引擎 / 各功能 manager ----
-/web/server/lib/room-manager.js        @live-platform/backend
-/web/server/lib/transcode-manager.js   @live-platform/backend
-/web/server/lib/stream-checker.js      @live-platform/backend
-/web/server/lib/monitor.js             @live-platform/backend
-/web/server/lib/*.js                   @live-platform/backend
+/web/server/lib/room-manager.js        @pwl1987
+/web/server/lib/transcode-manager.js   @pwl1987
+/web/server/lib/stream-checker.js      @pwl1987
+/web/server/lib/monitor.js             @pwl1987
+/web/server/lib/*.js                   @pwl1987
 
 # ---- 🟡 普通级：前端核心 ----
-/web/client/src/api/                   @live-platform/frontend
-/web/client/src/pages/                 @live-platform/frontend
-/web/client/src/stores/                @live-platform/frontend
+/web/client/src/api/                   @pwl1987
+/web/client/src/pages/                 @pwl1987
+/web/client/src/stores/                @pwl1987
 
 # ---- 🟢 零级：文档 / 非生产配置（作者自检可合并，CI 仍须全绿）----
-/docs/                                 @live-platform/maintainers
-*.md                                   @live-platform/maintainers
-docker-compose.logging-loki.yml        @live-platform/maintainers
+/docs/                                 @pwl1987
+*.md                                   @pwl1987
+docker-compose.logging-loki.yml        @pwl1987
 
 # ---- 默认兜底 ----
-*                                       @live-platform/maintainers
+*                                       @pwl1987
