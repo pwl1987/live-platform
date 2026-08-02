@@ -73,7 +73,7 @@ jobs:
             install: npm ci
           - name: ffmpeg
             path: ffmpeg/service
-            install: npm install --no-package-lock
+            install: npm install
     defaults:
       run:
         working-directory: ${{ matrix.path }}
@@ -169,7 +169,7 @@ jobs:
           cache-dependency-path: web/server/package-lock.json
       - run: npm ci
       - name: 生成全量覆盖率（lcov）
-        run: npm run test:cov -- --test-reporter=lcov --test-reporter-destination=coverage/lcov.info || true
+        run: mkdir -p coverage && npm run test:cov:lcov
       - name: 增量覆盖率检测
         run: bash ../../scripts/ci-delta-coverage.sh origin/main coverage/lcov.info
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getTuning } from '../tuning.js';
-import { buildHlsConfig } from '../hls-tuning.js';
+import { buildHlsConfig, applyHlsTuning } from '../hls-tuning.js';
 
 const HLS_KEYS = ['HLS_SEGMENT_MS', 'HLS_SEG_NUM', 'HLS_FAST_START', 'HLS_LOW_LATENCY'];
 function clearEnv() { for (const k of HLS_KEYS) delete process.env[k]; }
@@ -47,4 +47,15 @@ test('组合旋钮全部生效', () => {
   process.env.HLS_LOW_LATENCY = '0';
   const cfg = buildHlsConfig(getTuning());
   assert.deepEqual(cfg.hls, { segDur: 2, segNum: 5, fastRegister: 1, llhls: 0 });
+});
+
+test('buildHlsConfig 接受 null/空 tuning 兜底为默认', () => {
+  assert.deepEqual(buildHlsConfig(null).hls, { segDur: 2, segNum: 3, fastRegister: 0, llhls: 0 });
+  assert.deepEqual(buildHlsConfig({}).hls, { segDur: 2, segNum: 3, fastRegister: 0, llhls: 0 });
+});
+
+test('applyHlsTuning ZLM 不可达时快速失败返回 ok:false（不阻断启动）', async () => {
+  const r = await applyHlsTuning({ retries: 0, delayMs: 10 });
+  assert.equal(r.ok, false);
+  assert.ok(r.error);
 });

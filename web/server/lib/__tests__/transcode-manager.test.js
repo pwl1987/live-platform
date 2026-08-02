@@ -1,7 +1,7 @@
 // Story 3-1 转码命令构建单测（纯函数，不触达 docker.sock / ffmpeg / config）。
 // 通过动态导入前设置隔离 CONFIG_PATH，避免模块顶层 createCrudStore 写入真实 config/，
 // 保证门禁只因真实逻辑 bug 才失败（不依赖运行环境文件系统可写性）。
-import test, { before, after } from 'node:test';
+import test, { before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,12 +12,13 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-tc-ut-'));
 process.env.CONFIG_PATH = dir;
 process.env.STORE_DRIVER = 'json';
 
-let buildTranscodeArgs, detectHwAccel, setCapabilities;
+let buildTranscodeArgs, detectHwAccel, setCapabilities, transcodes;
 before(async () => {
   const m = await import('../transcode-manager.js');
   buildTranscodeArgs = m.buildTranscodeArgs;
   detectHwAccel = m.detectHwAccel;
   setCapabilities = m.__setCapabilities;
+  transcodes = m.transcodes;
 });
 
 const SRC = 'rtmp://zlm:1935/live/src';
@@ -99,13 +100,15 @@ test('detectHwAccel：auto 优先服务侧能力探测（R3）', async () => {
   }
 });
 
-let lastDispatch;
+let lastDispatch, lastCancel;
 before(() => {
   __setDeps({
     dispatchJob: async (o) => {
       lastDispatch = o;
       return { id: o.name, status: 'done', stdout: '', stderr: '' };
     },
+    cancelJobDispatch: async (id) => { lastCancel = id; },
+    queryJobStatus: async (id) => ({ id, state: 'running' }),
   });
 });
 after(() => {
@@ -132,4 +135,92 @@ test('Story 2.3 startTranscode 带 overlays → cmd 含角标 drawtext（T9 接�
     lastDispatch.cmd.some((c) => c.includes('drawtext') && c.includes('LIVE')),
     '转码 cmd 应承载角标 drawtext 过滤器',
   );
+});
+
+beforeEach(() => {
+  transcodes.list().forEach((t) => transcodes.remove(t.id));
+  lastDispatch = null;
+  lastCancel = null;
+});
+
+test('transcodes.add 正常写入任务', () => {
+  const t = transcodes.add({ name: 'tcA', sourceStream: 'src' });
+  assert.equal(t.active, false);
+  assert.ok(t.id);
+});
+
+test('transcodes.add 缺少 sourceStream 抛错', () => {
+  assert.throws(() => transcodes.add({ name: 'x' }), /必须指定源流名/);
+});
+
+test('transcodes.list/get/update 基础 CRUD', () => {
+  const t = transcodes.add({ name: 'c', sourceStream: 'src' });
+  assert.equal(transcodes.list().length, 1);
+  assert.equal(transcodes.get(t.id).id, t.id);
+  transcodes.update(t.id, { remark: 'r' });
+  assert.equal(transcodes.get(t.id).remark, 'r');
+});
+
+test('transcodes.get 不存在返回 undefined', () => {
+  assert.equal(transcodes.get('nope'), undefined);
+});
+
+test('transcodes.start 激活并派发 transcode job', async () => {
+  const t = transcodes.add({ name: 's', sourceStream: 'src' });
+  const r = await transcodes.start(t.id);
+  assert.equal(r.active, true);
+  assert.equal(lastDispatch.name, `transcode-${t.id}`);
+});
+
+test('transcodes.start 不存在抛错', async () => {
+  await assert.rejects(() => transcodes.start('nope'), /转码任务不存在/);
+});
+
+test('transcodes.start 重复启动不重复派发', async () => {
+  const t = transcodes.add({ name: 's2', sourceStream: 'src' });
+  await transcodes.start(t.id);
+  lastDispatch = null;
+  await transcodes.start(t.id);
+  assert.equal(lastDispatch, null, '已激活不应再次派发');
+});
+
+test('transcodes.stop 停止并取消 job', async () => {
+  const t = transcodes.add({ name: 'st', sourceStream: 'src' });
+  await transcodes.start(t.id);
+  lastCancel = null;
+  const r = await transcodes.stop(t.id);
+  assert.equal(r.active, false);
+  assert.equal(r.containerId, null);
+  assert.equal(lastCancel, `transcode-${t.id}`);
+});
+
+test('transcodes.stop 未激活直接返回', async () => {
+  const t = transcodes.add({ name: 'st2', sourceStream: 'src' });
+  const r = await transcodes.stop(t.id);
+  assert.equal(r.active, false);
+  assert.equal(lastCancel, null);
+});
+
+test('transcodes.status 查询 job 状态', async () => {
+  const t = transcodes.add({ name: 'q', sourceStream: 'src' });
+  const st = await transcodes.status(t.id);
+  assert.equal(st.state, 'running');
+});
+
+test('transcodes.remove 未激活直接删除', async () => {
+  const t = transcodes.add({ name: 'rm', sourceStream: 'src' });
+  lastCancel = null;
+  const ok = await transcodes.remove(t.id);
+  assert.equal(ok, true);
+  assert.equal(transcodes.get(t.id), undefined);
+  assert.equal(lastCancel, null, '未激活删除不应取消 job');
+});
+
+test('transcodes.remove 激活时取消 job 后删除', async () => {
+  const t = transcodes.add({ name: 'rm2', sourceStream: 'src' });
+  await transcodes.start(t.id);
+  lastCancel = null;
+  await transcodes.remove(t.id);
+  assert.equal(lastCancel, `transcode-${t.id}`);
+  assert.equal(transcodes.get(t.id), undefined);
 });

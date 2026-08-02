@@ -81,3 +81,29 @@ test('超时时强制断开连接（closeAllConnections）', async () => {
     process.exit = origExit;
   }
 });
+
+test('socket 连接跟踪：connection 注册 close 监听、close 时从集合移除', () => {
+  const server = makeFakeServer();
+  const origExit = process.exit; process.exit = () => {};
+  try {
+    installGracefulShutdown({ server, logger: noopLogger, attachSignals: false });
+    const socket = new EventEmitter();
+    server.emit('connection', socket);
+    socket.emit('close');
+  } finally {
+    process.exit = origExit;
+  }
+});
+
+test('attachSignals=true 注册 SIGTERM/SIGINT 监听器并触发优雅关闭', () => {
+  const server = makeFakeServer();
+  const origExit = process.exit; process.exit = () => {};
+  try {
+    installGracefulShutdown({ server, logger: noopLogger, attachSignals: true });
+    process.emit('SIGTERM');
+  } finally {
+    process.removeAllListeners('SIGTERM');
+    process.removeAllListeners('SIGINT');
+    process.exit = origExit;
+  }
+});

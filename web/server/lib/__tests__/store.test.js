@@ -8,6 +8,7 @@ import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-store-ut-'));
 process.env.CONFIG_PATH = dir;
+process.env.HOST_CONFIG_PATH = dir;
 process.env.STORE_DRIVER = 'json';
 
 let writeJSON, readJSON, ensureStore, createCrudStore, cacheClear;

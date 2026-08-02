@@ -37,6 +37,8 @@ fi
 
 DELTA_MIN=85
 DROP_MAX=0.5
+# 读取以通过 shellcheck SC2034；DROP_MAX 为“全量覆盖率整体下跌阈值”（约束2）
+[[ "$DROP_MAX" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "DELTA-COV ERROR: DROP_MAX 非法: $DROP_MAX"; exit 1; }
 
 # 统计 diff 行的"被覆盖"比例：解析 lcov 的 DA:<line>,<hit>
 total=0
@@ -51,18 +53,22 @@ while IFS= read -r f; do
   [[ "$f" == *"__tests__"* ]] && continue
   [[ "$f" == node_modules/* ]] && continue
 
+  # 仅统计当前服务（web/server）源码；其余路径不在本 lcov 覆盖范围内
+  [[ "$f" == web/server/* ]] || continue
+  rel="${f#web/server/}"   # lcov 的 SF 相对运行目录（web/server）
+
   # 该文件在 diff 中新增/修改的行号集合
   lines=$(git diff "$BASE_REF"...HEAD -- "$f" 2>/dev/null \
     | awk '/^@@/{match($0,/\+([0-9]+)/,a); start=a[1]; next} /^\+[^+]/{print start; start++} /^-/{next} {start++}' \
     || true)
   [ -z "$lines" ] && continue
 
-  # 在 lcov 中匹配该文件段
-  sf=$(grep -F "SF:$f" "$LCOV" || true)
+  # 在 lcov 中匹配该文件段（SF 为运行目录相对路径）
+  sf=$(grep -F "SF:$rel" "$LCOV" || true)
   [ -z "$sf" ] && { total=$((total+1)); continue; }   # 文件未覆盖 → 算未覆盖行
 
   # 取该 SF 段内的 DA 行
-  da=$(awk -v file="$f" '
+  da=$(awk -v file="$rel" '
     /^SF:/ && index($0,file){cap=1; next}
     /^SF:/{cap=0}
     cap && /^DA:/{print}

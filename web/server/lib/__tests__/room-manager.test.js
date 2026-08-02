@@ -744,6 +744,27 @@ describe('Story 4.2 reconcile 对账纠偏（FR-13 / AD-13 / NFR-AVAIL-01 / NFR-
       server.close();
     }
   });
+
+  test('POST /api/reconcile 已登录触发对账 + GET 返回报告（AC-3 上屏）', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => { req.session = { user: { role: 'admin', username: 'ci' } }; next(); });
+    const reconcileRouter = (await import('../../routes/reconcile.js')).default;
+    app.use('/api', reconcileRouter);
+    const server = app.listen(0);
+    const { port } = server.address();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/reconcile`, { method: 'POST' });
+      assert.equal(res.status, 200, `已登录 POST 应 200，got ${res.status}`);
+      const body = await res.json();
+      assert.equal(body.ok, true);
+      assert.ok(body.report, '应返回对账报告');
+      const res2 = await fetch(`http://127.0.0.1:${port}/api/reconcile`);
+      assert.equal(res2.status, 200, `已登录 GET 应 200，got ${res2.status}`);
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe('Story 5.1 多源 failover（FR-15 / A-2）', () => {
@@ -872,5 +893,37 @@ describe('状态回退（逐步回退：live→ready / ready→pending）', () =
   test('rollbackToPending：非 ready 状态拒绝', async () => {
     const room = makeRoom(); // 默认 pending
     await assert.rejects(() => rooms.rollbackToPending(room.id), /不能回退到未开始/);
+  });
+});
+
+describe('Story 音频归一化/监控 覆盖补充（抬升 audio-manager 函数覆盖）', () => {
+  test('buildAudioFilter：off/未知返回 null，各模式输出滤镜串', async () => {
+    const am = await import('../audio-manager.js');
+    assert.equal(am.buildAudioFilter(null), null);
+    assert.equal(am.buildAudioFilter({ mode: 'off' }), null);
+    assert.equal(am.buildAudioFilter({ mode: 'bogus' }), null);
+    assert.match(am.buildAudioFilter({ mode: 'loudnorm', I: -23 }), /loudnorm=I=-23/);
+    assert.match(am.buildAudioFilter({ mode: 'dynaudnorm', f: 150 }), /dynaudnorm=f=150/);
+    assert.match(am.buildAudioFilter({ mode: 'compand', gain: 5 }), /compand=.*gain=5/);
+  });
+
+  test('startAudioNormalize/stopAudioNormalize 全链路（mock dispatchJob）', async () => {
+    const jd = await import('../job-dispatch.js');
+    jd.__setDeps({ dispatchJob: async () => ({ id: 'mock-audio' }), cancelJobDispatch: async () => ({}) });
+    try {
+      const am = await import('../audio-manager.js');
+      const r = await am.startAudioNormalize('a1', { mode: 'loudnorm', I: -23 });
+      assert.equal(r.outputStream, 'a1_audio');
+      await am.stopAudioNormalize('a1');
+    } finally {
+      jd.__resetDeps();
+    }
+  });
+
+  test('getAudioMonitorStatus/stopAudioMonitor/stopAllMonitors 不抛错', async () => {
+    const am = await import('../audio-manager.js');
+    assert.deepEqual(am.getAudioMonitorStatus('nope'), { running: false });
+    assert.doesNotThrow(() => am.stopAudioMonitor('nope'));
+    assert.doesNotThrow(() => am.stopAllMonitors());
   });
 });

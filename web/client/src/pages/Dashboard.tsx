@@ -235,10 +235,10 @@ export default function Dashboard() {
                 <Table size="small" rowKey={(r: StreamItem) => `${r.app}/${r.stream}/${r.schema}`} pagination={{ pageSize: 6, size: 'small' }} dataSource={streams.streams} columns={[
                   { title: '流名', dataIndex: 'stream', render: (s: string, r: StreamItem) => <span style={{ fontWeight: 500 }}>{s}{r.online === false && <Tag color="red" style={{ marginLeft: 6 }}>离线</Tag>}</span> },
                   { title: '协议', dataIndex: 'schema', width: 70, render: (s: string) => <Tag color="blue" style={{ fontSize: 11 }}>{SCHEMA_LABEL[s] || s}</Tag> },
-                  { title: '拉流地址', key: 'pull', width: 248, render: (_: any, r: StreamItem) => pullCell(r.pull, r.schema) },
-                  { title: '视频编码', key: 'video', width: 180, render: (_: any, r: StreamItem) => r.videoCodec ? `${r.videoCodec}${r.fps ? ` · ${r.fps}fps` : ''}${r.width ? ` · ${r.width}x${r.height}` : ''}` : '—' },
-                  { title: '音频编码', key: 'audio', width: 140, render: (_: any, r: StreamItem) => r.audioCodec ? `${r.audioCodec}${r.audioSampleRate ? ` · ${(r.audioSampleRate / 1000).toFixed(1)}kHz` : ''}` : '—' },
-                  { title: '码率', key: 'bitrate', width: 130, render: (_: any, r: StreamItem) => (
+                  { title: '拉流地址', key: 'pull', width: 248, render: (_: unknown, r: StreamItem) => pullCell(r.pull, r.schema) },
+                  { title: '视频编码', key: 'video', width: 180, render: (_: unknown, r: StreamItem) => r.videoCodec ? `${r.videoCodec}${r.fps ? ` · ${r.fps}fps` : ''}${r.width ? ` · ${r.width}x${r.height}` : ''}` : '—' },
+                  { title: '音频编码', key: 'audio', width: 140, render: (_: unknown, r: StreamItem) => r.audioCodec ? `${r.audioCodec}${r.audioSampleRate ? ` · ${(r.audioSampleRate / 1000).toFixed(1)}kHz` : ''}` : '—' },
+                  { title: '码率', key: 'bitrate', width: 130, render: (_: unknown, r: StreamItem) => (
                     <Tooltip title={r.derived ? '源流码率（SRT/WebRTC 为按需协议，无独立协议视图码率）' : '当前活跃流（协议视图）实时码率'} mouseEnterDelay={0.2}>
                       {fmtBitrate(r.bytesSpeed)}
                     </Tooltip>

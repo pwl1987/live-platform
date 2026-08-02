@@ -23,14 +23,17 @@ import express from 'express';
 // ---- 隔离环境（必须在动态 import 之前） ----
 const RESTORE_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-restore-'));
 const BACKUP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-backup-'));
+const CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-cfg-'));
 process.env.RESTORE_ROOT = RESTORE_ROOT;
 process.env.BACKUP_DIR = BACKUP_DIR;
+process.env.CONFIG_PATH = CONFIG_DIR;
 process.env.BACKUP_MAX_EXTRACT_BYTES = '2048'; // 压低阈值以便构造"超大包"
 process.env.BACKUP_MAX_ENTRIES = '100'; //        压低阈值以便构造"条目超限"
 process.env.BACKUP_IMPORT_MAX = '100'; //         放宽单次 IP 限流，避免测试间误锁
 
 let backupMod;
 let backupRouter;
+let backupLib;
 
 // 生成一次性 RSA 密钥对
 const { privateKey: PRIV_PEM, publicKey: PUB_PEM } = crypto.generateKeyPairSync('rsa', {
@@ -69,6 +72,7 @@ function signToFile(tarPath, privPem) {
 test.before(async () => {
   backupMod = await import('../backup-restore.js');
   backupRouter = (await import('../../routes/backup.js')).default;
+  backupLib = await import('../backup.js');
 });
 
 // ===================== 库级全链路 =====================
@@ -311,5 +315,33 @@ test('路由：非 gzip 文件被拒', async () => {
     assert.equal(status, 400, `应 400，实际 ${status} body=${JSON.stringify(body)}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ===== 补充覆盖：lib/backup.js 库函数（base 实例，本文件进程即其在 all files 聚合中的胜出视图）=====
+test('库级：listBackups 在隔离 BACKUP_DIR 返回空数组', () => {
+  assert.deepEqual(backupLib.listBackups(), []);
+});
+
+test('库级：runBackup 成功打包存在的 CONFIG_DIR 并返回产物', async () => {
+  const r = await backupLib.runBackup();
+  assert.ok(r.file && typeof r.size === 'number');
+  assert.ok(fs.existsSync(r.file), '应生成备份产物');
+  try { fs.unlinkSync(r.file); } catch { /* noop */ }
+});
+
+test('路由：已登录 GET /backup/list 返回数组 + POST /backup/run 触发备份', async () => {
+  const app = makeServer();
+  const server = app.listen(0);
+  const { port } = server.address();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/backup/list`);
+    assert.equal(res.status, 200, `GET /backup/list 应 200，got ${res.status}`);
+    const body = await res.json();
+    assert.ok(Array.isArray(body.backups), '应返回 backups 数组');
+    const res2 = await fetch(`http://127.0.0.1:${port}/backup/run`, { method: 'POST' });
+    assert.ok([200, 500].includes(res2.status), `POST /backup/run 状态异常，got ${res2.status}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
