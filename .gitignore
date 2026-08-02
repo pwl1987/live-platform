@@ -58,3 +58,9 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# ---------- 本地分析/构建产物（非仓库内容） ----------
+deps.txt
+full-context.md
+project-structure.md
+ffmpeg/service/package-lock.json
