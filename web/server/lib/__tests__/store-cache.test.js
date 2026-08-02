@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { MemoryCacheBackend, RedisCacheBackend, getCacheBackend, CACHE_MISS } from '../cache.js';
 
 const CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-cache-'));
 process.env.CONFIG_PATH = CONFIG_DIR;
@@ -53,4 +54,45 @@ test('CACHE_RUNTIME_TTL>0：运行时状态同样被缓存且写入失效', () =
   assert.deepEqual(store.readRuntimeJSON('status'), { live: true }); // 命中缓存
   store.cacheClear();
   assert.deepEqual(store.readRuntimeJSON('status'), { live: false });
+});
+
+test('MemoryCacheBackend: put/peek/del/clear/close 生命周期', () => {
+  const c = new MemoryCacheBackend();
+  assert.equal(c.peek('k'), CACHE_MISS);
+  c.put('k', 'v', 5000);
+  assert.equal(c.peek('k'), 'v');
+  c.del('k');
+  assert.equal(c.peek('k'), CACHE_MISS);
+  c.put('k2', 'v2', 5000);
+  c.clear();
+  assert.equal(c.peek('k2'), CACHE_MISS);
+  c.put('k3', 'v3', 5000);
+  c.close();
+  assert.equal(c.peek('k3'), CACHE_MISS);
+});
+
+test('MemoryCacheBackend: put ttl<=0 不存储', () => {
+  const c = new MemoryCacheBackend();
+  c.put('k', 'v', 0);
+  assert.equal(c.peek('k'), CACHE_MISS);
+  c.put('k', 'v', -1);
+  assert.equal(c.peek('k'), CACHE_MISS);
+});
+
+test('RedisCacheBackend: 无 REDIS_URL 走 L1 内存', () => {
+  const c = new RedisCacheBackend();
+  assert.equal(c.peek('r'), CACHE_MISS);
+  c.put('r', 'v', 5000);
+  assert.equal(c.peek('r'), 'v');
+  c.del('r');
+  assert.equal(c.peek('r'), CACHE_MISS);
+  c.put('r2', 'v2', 5000);
+  c.clear();
+  assert.equal(c.peek('r2'), CACHE_MISS);
+  c.close();
+});
+
+test('getCacheBackend: 默认 memory 返回 MemoryCacheBackend 实例', () => {
+  const b = getCacheBackend();
+  assert.ok(b instanceof MemoryCacheBackend);
 });

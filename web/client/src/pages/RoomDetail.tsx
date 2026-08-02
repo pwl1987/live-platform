@@ -168,8 +168,9 @@ function OverviewTab({ room, onAct, onSave, token, reload }: { room: RoomView; o
       await api.rooms.toggleFeature(room.id, key, checked);
       reload?.();
       message.success(checked ? `已开启 ${key}` : `已关闭 ${key}`);
-    } catch (e: any) {
-      message.error(e?.response?.data?.error || e?.message || '操作失败');
+    } catch (e) {
+      const err = e as { response?: { data?: { error?: string } }; message?: string };
+      message.error(err.response?.data?.error || err.message || '操作失败');
     }
   };
   // 预直播/直播信号锁定（auto/filler/src）：手动覆盖 PGM 自动切源
@@ -181,8 +182,9 @@ function OverviewTab({ room, onAct, onSave, token, reload }: { room: RoomView; o
       // PGM 切换后强制预览重连：URL 不变但流内容已变，递增 epoch 触发 SmoothPlayer 同 URL 预加载
       setPgmEpoch(e => e + 1);
       message.success('信号锁定已更新');
-    } catch (e: any) {
-      message.error(e?.response?.data?.error || e?.message || '操作失败');
+    } catch (e) {
+      const err = e as { response?: { data?: { error?: string } }; message?: string };
+      message.error(err.response?.data?.error || err.message || '操作失败');
     }
   };
   const playBaseUrl = useConfigStore((s) => s.playBaseUrl);
@@ -588,7 +590,7 @@ function SourceTab({ room, onSave }: { room: RoomView; onSave: (f: string, c: ob
                 <Button size="small" type="primary" ghost icon={<ApiOutlined />} loading={pushChecking} onClick={async () => {
                   setPushChecking(true);
                   try { const r = await api.rooms.checkPush(room.id); setPushResult(r.data); }
-                  catch (e: any) { setPushResult({ online: false, error: e?.response?.data?.error || e?.message }); }
+                  catch (e) { const err = e as { response?: { data?: { error?: string } }; message?: string }; setPushResult({ online: false, error: err.response?.data?.error || err.message }); }
                   finally { setPushChecking(false); }
                 }}>检测推流</Button>
                 {pushResult && <Tag color={pushResult.online ? 'green' : 'red'}>{pushResult.online ? `在线${pushResult.videoCodec ? ` (${pushResult.videoCodec}${pushResult.fps ? ` ${pushResult.fps}fps` : ''})` : ''}` : (pushResult.message || pushResult.error || '未检测到推流')}</Tag>}

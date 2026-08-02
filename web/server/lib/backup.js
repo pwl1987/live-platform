@@ -40,7 +40,7 @@ export async function runBackup({ silent = false } = {}) {
   }
   if (sources.length === 0) throw new Error('没有可备份的数据源');
   // 排除持久化的会话密钥，防止密钥随备份包泄露（与 password.json 同策略）
-  const cmd = ['tar', '-czf', file, '--exclude=app/config/session-secret.json', '-C', '/', ...sources];
+  const cmd = ['-czf', file, '--exclude=app/config/session-secret.json', '-C', '/', ...sources];
   try {
     const { stderr } = await runChild('tar', cmd, { timeout: 120000 });
     if (stderr && !silent) console.warn('[backup] tar stderr:', stderr.slice(0, 200));

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { __setDeps, __resetDeps } from '../job-dispatch.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-qc-ut-'));
 process.env.CONFIG_PATH = dir;
@@ -15,7 +16,7 @@ process.env.HOST_RECORD_PATH = dir;
 fs.mkdirSync(path.join(dir, 'runtime', 'quality'), { recursive: true });
 fs.mkdirSync(path.join(dir, 'quality'), { recursive: true });
 
-let buildReport, parseRate, getProbeUrl, appendHistory, getHistory, runQualityCheck, getReport;
+let buildReport, parseRate, getProbeUrl, appendHistory, getHistory, runQualityCheck, getReport, getQualityBundle, runQualityBatch;
 before(async () => {
   const m = await import('../quality-checker.js');
   buildReport = m.buildReport;
@@ -25,6 +26,8 @@ before(async () => {
   getHistory = m.getHistory;
   runQualityCheck = m.runQualityCheck;
   getReport = m.getReport;
+  getQualityBundle = m.getQualityBundle;
+  runQualityBatch = m.runQualityBatch;
 });
 
 const room = { id: 'r1', name: '房间1', stream: 's1', app: 'live' };
@@ -126,4 +129,105 @@ test('E5-int: runQualityCheck runOnce 抛错 → execStatus=error 降级且仍�
   const report = await runQualityCheck(iroom, () => {}, { runOnceImpl: stub.impl });
   assert.equal(report.execStatus, 'error', 'ffmpeg 服务不可用时应为 error 降级');
   assert.ok(getReport(iroom.id), '降级路径仍应落盘报告');
+});
+
+// ===== 补充覆盖：buildReport 各告警分支 / getQualityBundle / parseRate 非字符串分支 =====
+const VIDEO_ONLY = {
+  format: { format_name: 'flv', duration: '120', bit_rate: '2000000', nb_streams: 1 },
+  streams: [{ codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', avg_frame_rate: '30/1', bit_rate: '1800000', pix_fmt: 'yuv420p' }],
+};
+const AUDIO_ONLY = {
+  format: { format_name: 'flv', duration: '120', bit_rate: '2000000', nb_streams: 1 },
+  streams: [{ codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, bit_rate: '128000' }],
+};
+const SHORT_DUR = {
+  format: { format_name: 'flv', duration: '0.4', bit_rate: '2000000', nb_streams: 2 },
+  streams: [
+    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', avg_frame_rate: '30/1', bit_rate: '1800000', pix_fmt: 'yuv420p' },
+    { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, bit_rate: '128000' },
+  ],
+};
+const FRAME_MISMATCH = {
+  format: { format_name: 'flv', duration: '120', bit_rate: '2000000', nb_streams: 2 },
+  streams: [
+    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', avg_frame_rate: '25/1', bit_rate: '1800000', pix_fmt: 'yuv420p' },
+    { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, bit_rate: '128000' },
+  ],
+};
+const NO_BITRATE = {
+  format: { format_name: 'flv', duration: '120', nb_streams: 2 },
+  streams: [
+    { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', avg_frame_rate: '30/1', bit_rate: '1800000', pix_fmt: 'yuv420p' },
+    { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, bit_rate: '128000' },
+  ],
+};
+
+test('E5: buildReport 纯视频（无音频）→ 音频告警', () => {
+  const r = buildReport(room, 'x', VIDEO_ONLY, 'ok');
+  assert.equal(r.checks.find((c) => c.key === 'audio').status, 'warn');
+});
+
+test('E5: buildReport 纯音频（无视频）→ 视频告警', () => {
+  const r = buildReport(room, 'x', AUDIO_ONLY, 'ok');
+  assert.equal(r.checks.find((c) => c.key === 'video').status, 'warn');
+});
+
+test('E5: buildReport 时长<1s → 探针告警', () => {
+  const r = buildReport(room, 'x', SHORT_DUR, 'ok');
+  assert.equal(r.checks.find((c) => c.key === 'probe').status, 'warn');
+});
+
+test('E5: buildReport 帧率不稳定 → 探针告警', () => {
+  const r = buildReport(room, 'x', FRAME_MISMATCH, 'ok');
+  assert.equal(r.checks.find((c) => c.key === 'probe').status, 'warn');
+});
+
+test('E5: buildReport 缺总码率 → 探针告警', () => {
+  const r = buildReport(room, 'x', NO_BITRATE, 'ok');
+  assert.equal(r.checks.find((c) => c.key === 'probe').status, 'warn');
+});
+
+test('E5: parseRate 非字符串/空输入回退 0', () => {
+  assert.equal(parseRate(null), 0);
+  assert.equal(parseRate(undefined), 0);
+  assert.equal(parseRate(0), 0);
+  assert.equal(parseRate(''), 0);
+});
+
+test('E5: getReport 缺失房间返回 null', () => {
+  assert.equal(getReport('no-such-room'), null);
+});
+
+test('E5: getQualityBundle 返回 report + history', async () => {
+  const stub = makeRunOnce('ok');
+  await runQualityCheck(iroom, () => {}, { runOnceImpl: stub.impl });
+  const bundle = getQualityBundle(iroom.id);
+  assert.ok(bundle.report && bundle.report.overall === 'pass');
+  assert.ok(Array.isArray(bundle.history));
+});
+
+// ===== 补充覆盖：runQualityBatch 并发巡检（注入 dispatchJob 桩，使内部默认 runOnceImpl 可单测）=====
+test('E5-batch: runQualityBatch 并发巡检汇总', async () => {
+  __setDeps({
+    dispatchJob: async () => ({ id: 'mock', status: 'done' }),
+    queryJobStatus: async () => 'done',
+  });
+  try {
+    const rooms = [
+      { id: 'b1', name: '批1', stream: 's1', app: 'live' },
+      { id: 'b2', name: '批2', stream: 's2', app: 'live' },
+      { id: 'b3', name: '批3', stream: 's3', app: 'live' },
+    ];
+    const events = [];
+    const { total, results, summary } = await runQualityBatch(rooms, {
+      concurrency: 2,
+      onProgress: (e) => events.push(e),
+    });
+    assert.equal(total, 3);
+    assert.equal(results.length, 3);
+    assert.equal(summary.pass + summary.warn + summary.fail, 3);
+    assert.ok(events.some((e) => e.stage === 'batch'));
+  } finally {
+    __resetDeps();
+  }
 });

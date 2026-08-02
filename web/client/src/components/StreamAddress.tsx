@@ -54,7 +54,7 @@ export default function StreamAddress({ app, stream, token, pgm, onPreview }: Pr
       .then((r) => { if (alive) setUrls(r.data); })
       .catch(() => { if (alive) setUrls(null); });
     return () => { alive = false; };
-  }, [app, stream, token]);
+  }, [app, stream, token, pgm]);
 
   const copy = useCallback((text: string) => {
     if (copyText(text)) message.success('已复制');
@@ -69,8 +69,8 @@ export default function StreamAddress({ app, stream, token, pgm, onPreview }: Pr
       const d = r.data || {};
       const ok = !!(d.schemas || []).includes(schema);
       setChecks((c) => ({ ...c, [proto]: { loading: false, ok, msg: ok ? `ZLM 正在提供 ${schema} 拉流` : `未检测到 ${schema} 协议` } }));
-    } catch (e: any) {
-      setChecks((c) => ({ ...c, [proto]: { loading: false, ok: false, msg: e?.message || '检测失败' } }));
+    } catch (e) {
+      setChecks((c) => ({ ...c, [proto]: { loading: false, ok: false, msg: (e as Error)?.message || '检测失败' } }));
     }
   }, [app, stream]);
 

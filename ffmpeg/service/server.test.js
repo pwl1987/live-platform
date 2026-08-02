@@ -88,7 +88,7 @@ test('processJob cancel 回报 cancelled 终态（SIGTERM）', async () => {
   const { processJob } = await import('./server.js');
   const s1 = makeSock();
   processJob(JSON.stringify({ id: 't-cancel', cmd: [STUB, 'sleep', '3000'] }), s1);
-  await waitUntil(() => lastMsg(s1) && lastMsg(s1).status === 'accepted');
+  await waitUntil(() => lastMsg(s1) && ['accepted', 'running'].includes(lastMsg(s1).status));
   const s2 = makeSock();
   processJob(JSON.stringify({ type: 'cancel', id: 't-cancel' }), s2);
   await waitUntil(() => lastMsg(s2) && lastMsg(s2).status === 'cancelled');
@@ -109,7 +109,7 @@ test('processJob query 运行中返回 registry 状态', async () => {
   const { processJob } = await import('./server.js');
   const s1 = makeSock();
   processJob(JSON.stringify({ id: 't-query', cmd: [STUB, 'sleep', '3000'] }), s1);
-  await waitUntil(() => lastMsg(s1) && lastMsg(s1).status === 'accepted');
+  await waitUntil(() => lastMsg(s1) && ['accepted', 'running'].includes(lastMsg(s1).status));
   const s3 = makeSock();
   processJob(JSON.stringify({ type: 'query', id: 't-query' }), s3);
   await waitUntil(() => lastMsg(s3));
