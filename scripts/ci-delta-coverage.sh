@@ -25,9 +25,14 @@ if [ ! -f "$LCOV" ]; then
   exit 1
 fi
 
+# 统一以仓库根目录执行 git diff：本脚本在子目录（如 web/server）被调用时，
+# DIFF_FILES 的路径是「相对仓库根」的，若直接 git diff -- <repo-相对路径> 会被当成
+# 相对当前 cwd，导致路径拼接错误、diff 为空、total=0 而误判为「无可行改动行」跳过。
+GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+
 # 取相对 main 的累积 diff（仅在 CI 合并 ref 上有效；本地可用 origin/main）
-DIFF_FILES=$(git diff --diff-filter=AM --name-only "$BASE_REF"...HEAD 2>/dev/null \
-  || git diff --diff-filter=AM --name-only "$BASE_REF" 2>/dev/null \
+DIFF_FILES=$(git -C "$GIT_ROOT" diff --diff-filter=AM --name-only "$BASE_REF"...HEAD 2>/dev/null \
+  || git -C "$GIT_ROOT" diff --diff-filter=AM --name-only "$BASE_REF" 2>/dev/null \
   || true)
 
 if [ -z "$DIFF_FILES" ]; then
@@ -57,9 +62,20 @@ while IFS= read -r f; do
   [[ "$f" == web/server/* ]] || continue
   rel="${f#web/server/}"   # lcov 的 SF 相对运行目录（web/server）
 
-  # 该文件在 diff 中新增/修改的行号集合
-  lines=$(git diff "$BASE_REF"...HEAD -- "$f" 2>/dev/null \
-    | awk '/^@@/{match($0,/\+([0-9]+)/,a); start=a[1]; next} /^\+[^+]/{print start; start++} /^-/{next} {start++}' \
+  # 该文件在 diff 中新增/修改的行号集合（POSIX awk，避免 gawk 专属 3 参 match）
+  lines=$(git -C "$GIT_ROOT" diff "$BASE_REF"...HEAD -- "$f" 2>/dev/null \
+    | awk '
+        /^@@/ {
+          if (match($0, /\+[0-9]+/)) {
+            s = substr($0, RSTART + 1, RLENGTH - 1)
+            start = s + 0
+          }
+          next
+        }
+        /^\+[^+]/ { print start; start++ }
+        /^-/ { next }
+        { start++ }
+      ' \
     || true)
   [ -z "$lines" ] && continue
 
