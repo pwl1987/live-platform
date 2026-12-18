@@ -2,7 +2,7 @@
 
 > 本台账跟踪 Sprint 1（Story 1-2 命令注入修复）范围之外的、评审中识别的中高危遗留风险。
 > 不阻塞当前上线，但需在对应迭代闭环，防止长期搁置。
-> 最近更新：2026-07-25（补充评审第二轮）。
+> 最近更新：2026-11-24（对抗测试修复轮：Finding 1/2 + 密码生成器）。
 
 ## ✅ 已闭环（Story 1-2 本轮）
 - **Tar 命令注入（半项）**：`backup.js` 的 `tar` 已从 `exec(\`...${x}...\`)` 字符串拼接改为 `runChild('tar', [...])` 数组传参，命令注入面已消除。
@@ -140,6 +140,23 @@
 - **测试**：新增 3 个测试文件——`upload-validation.filename.test.js`(文件名/大小/unsafeTar 生产强制 false)、`backup-restore.test.js`(tar 穿越/符号链接/越权纯函数 + `tar` 库集成)、`upload-flow.integration.test.js`(内存校验不落盘/413/双重后缀/磁盘水位 + 备份穿越/符号链接/越权/非 gzip 全链路 HTTP)。`upload-validation.js` 的 `readFileSync(path,512)` bug（512 被当作 options 导致崩溃）已修复并同步修正路由。
 - **范围边界（留痕 R-22~R-25）**：图片马深度检测/二次转码净化（当前仅头部魔术校验，尾部嵌入 payload 未解；建议后端转码生成新素材丢弃原始）、SVG 仅黑名单排除（`UPLOAD_ALLOW_SVG` 开关放开时未做沙箱剥离，业务暂不需要）、全量 Prometheus 指标(`upload_deny_total` 等)与分片上传/断点续传（带宽优化，当前无对应业务）、集群多实例规则指纹告警（当前单实例，规则在代码内一致）。
 
+
+## ✅ 已闭环（2026-11-24 · 对抗测试修复轮）
+
+> 来源：真实 HTTP 对抗探测（隔离实例 34 项探针），非纸面评审。Finding 1/2 同根因：`index.js` 的 `app.set('trust proxy', 1)` 使 `req.ip` 跟随请求方自控的 `X-Forwarded-For`，凡以 `req.ip` 做**安全判定**的位置均可被伪造/轮换绕过；审计日志继续记 `req.ip`（仅展示用途，不受影响）。
+
+- **Finding 1｜ZLM hook 网段信任可被 XFF 伪造绕过（中危，直连暴露时）**：`routes/hook.js` 的 `isTrustedHookSource` 原用 `req.ip` 判私有网段，外部请求带 `X-Forwarded-For: 172.17.0.9` 即伪装成 docker 内网来源，可伪造 `on_publish` 等回调触发业务逻辑。
+  - 修复：改用 `req.socket.remoteAddress`（真实 TCP 对端），不受 trust proxy/XFF 影响。
+  - 验证：新增回归 `routes/__tests__/hook-trust.test.js`（差分法：白名单设为 TEST-NET-3 使回环不可信，XFF 伪装内网/恰好落白名单均 403）；HTTP 实盘复测 XFF 伪造 → 403、真实回环 → 200。
+- **Finding 2｜登录限流锁定可被 XFF 轮换绕过（中危，直连暴露时）**：`routes/auth.js` 的 `/login` 与 `/login/2fa` 原按 `req.ip` 记锁定键，攻击者每次轮换 XFF 即获得全新失败计数器，5 次/15 分钟的锁定对暴力破解形同虚设。
+  - 修复：两处记键改用 `req.socket.remoteAddress`。
+  - 验证：HTTP 实盘复测——同 socket 对端连错 5 次后 429，再**换 XFF 仍 429**（修复前此处返回 401 即绕过）。
+  - **部署取舍（已知权衡）**：置于反代后所有用户共享反代 IP，单一攻击者可把全控制台登录锁 15 分钟（安全方向误伤）。如需兼顾可用性，后续可改「socket IP + 会话/用户名」复合键。
+- **密码生成器加固（中低危）**：`lib/password.js` 的 `generateRandom()`（首启自动生成管理员密码）原存在三处弱点：①大写字母表为污染串 `ABCDEFGHJKLMNPQRSTUVWXYZ`（仅 15 个不重复字母且含易混 I，熵低于宣称）；②`Math.random` 非密码学安全；③`sort(() => Math.random()-0.5)` 洗牌有偏。
+  - 修复：字母表改为 `ABCDEFGHJKMNPQRSTUVWXYZ`（去易混 I/O，与 lower 去 i/l/o 同规则）；取值/洗牌全部改 `crypto.randomInt`；洗牌改 Fisher-Yates 均匀分布。
+  - 验证：新增 `password.test.js` 字符集回归（50 次生成均 16 位、四类齐备、无 I/O）。
+- **本轮全量测试基线**：`496 → 498 tests`（新增 2 例全过）；除 8 例本机沙箱环境项（EPERM unlink / better-sqlite3 原生绑定缺失，非代码缺陷）外全绿。
+- **P2 衍生（留痕待办 R-26）**：`POST /api/rooms` 等写接口对畸形 JSON 与空 body 不报 400，静默按默认值建资源（对抗探测实测），属输入校验缺口非安全问题，建议独立小修。
 
 ---
 

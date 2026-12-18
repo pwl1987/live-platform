@@ -48,6 +48,22 @@ test('db 模式：setPassword + checkPassword 异步往返', async () => {
   } finally { restore(); }
 });
 
+test('generateRandom：字符集正确、含 4 类、无易混 I/O（回归：字母表曾被污染）', async () => {
+  const { mod, restore } = await loadPwd({});
+  try {
+  const allowed = /^[A-HJ-NP-Za-hj-km-np-z2-9!@#$%&*]+$/;
+  for (let i = 0; i < 50; i++) {
+    const p = mod.generateRandom();
+    assert.equal(p.length, 16);
+    assert.match(p, allowed, `非法字符: ${p}`);
+    assert.ok(/[A-HJ-NP-Z]/.test(p), '应含大写');
+    assert.ok(/[a-hj-km-np-z]/.test(p), '应含小写');
+    assert.ok(/[2-9]/.test(p), '应含数字');
+    assert.ok(/[!@#$%&*]/.test(p), '应含特殊字符');
+  }
+  } finally { restore(); }
+});
+
 test('首次启动：异步生成强密码并落盘', async () => {
   const file = path.join(tmpDir, `gen-${Math.random().toString(36).slice(2)}.json`);
   fs.rmSync(file, { force: true });

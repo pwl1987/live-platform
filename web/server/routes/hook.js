@@ -40,7 +40,8 @@ function inCidr(ipInt, cidr) {
 }
 
 function isTrustedHookSource(req) {
-  const ip = req.ip || req.socket?.remoteAddress || '';
+  // 必须用真实 TCP 对端：req.ip 受 trust proxy 影响可被 X-Forwarded-For 伪造
+  const ip = req.socket?.remoteAddress || '';
   const ipv4 = ip.replace(/^::ffff:/, '').replace(/^::1$/, '127.0.0.1');
   const ipInt = ipToInt(ipv4);
   if (ipInt === null) return false;

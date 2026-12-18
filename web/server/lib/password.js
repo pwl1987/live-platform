@@ -74,21 +74,27 @@ async function getCurrent() {
   return { source: 'generated', plaintext: generated, hash: h, salt, mustChange: true };
 }
 
-function generateRandom() {
-  // 16 位随机密码：大小写 + 数字 + 2 个特殊字符
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+export function generateRandom() {
+  // 16 位随机密码：大小写 + 数字 + 特殊字符；生成用 crypto（Math.random 可预测）
+  const upper = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // 去易混 I/O，与 lower 去除 i/l/o 同规则
   const lower = 'abcdefghjkmnpqrstuvwxyz';
   const digits = '23456789';
   const special = '!@#$%&*';
   const all = upper + lower + digits + special;
   let pwd = '';
   // 保证 4 类各至少 1 个
-  pwd += upper[Math.floor(Math.random() * upper.length)];
-  pwd += lower[Math.floor(Math.random() * lower.length)];
-  pwd += digits[Math.floor(Math.random() * digits.length)];
-  pwd += special[Math.floor(Math.random() * special.length)];
-  for (let i = 4; i < 16; i++) pwd += all[Math.floor(Math.random() * all.length)];
-  return pwd.split('').sort(() => Math.random() - 0.5).join('');
+  pwd += upper[crypto.randomInt(upper.length)];
+  pwd += lower[crypto.randomInt(lower.length)];
+  pwd += digits[crypto.randomInt(digits.length)];
+  pwd += special[crypto.randomInt(special.length)];
+  for (let i = 4; i < 16; i++) pwd += all[crypto.randomInt(all.length)];
+  // Fisher-Yates 均匀洗牌（sort(() => Math.random()-0.5) 有偏）
+  const chars = pwd.split('');
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
 }
 
 // 校验密码

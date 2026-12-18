@@ -10,7 +10,8 @@ import { auth } from './_shared.js';
 const router = Router();
 
 router.post('/login', async (req, res) => {
-  const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  // 限流记键用真实 TCP 对端：req.ip 受 trust proxy 影响可被 X-Forwarded-For 轮换绕过锁定
+  const ip = req.socket?.remoteAddress || 'unknown';
   // 1. 限流检查
   const lock = checkLoginLock(ip);
   if (lock.locked) {
@@ -57,7 +58,7 @@ router.post('/change-password', auth, async (req, res) => {
 // 前置：/login 已通过密码校验并置 pending2fa；本接口完成 TOTP/恢复码验证后建立会话
 router.post('/login/2fa', async (req, res) => {
   if (!req.session?.pending2fa) return res.status(401).json({ error: '请先完成密码验证' });
-  const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const ip = req.socket?.remoteAddress || 'unknown';
   const lock = checkLoginLock(ip);
   if (lock.locked) return res.status(429).json({ error: '尝试过多，请 15 分钟后再试', retryAfter: lock.retryAfter });
   const body = req.body || {};
